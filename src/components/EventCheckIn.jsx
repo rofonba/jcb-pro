@@ -2,7 +2,6 @@ import { useState, useEffect, useMemo } from 'react'
 import { collection, query, where, onSnapshot } from 'firebase/firestore'
 import { db } from '../firebase'
 import { useAuth } from '../contexts/AuthContext'
-import { nombreAsistente } from '../utils/inscripciones'
 import { getPersons, getCheckInState, markCheckIn, undoCheckIn } from '../utils/checkIn'
 import { ArrowLeft, ScanLine, Loader2, Search, DoorOpen } from 'lucide-react'
 
@@ -10,16 +9,6 @@ const GOLD  = '#D4AF37'
 const RED   = '#CE1126'
 const GREEN = '#10b981'
 const CARD  = '#141414'
-
-// Adultos / niños de una inscripción (formato nuevo con arrays y formato antiguo).
-function getCounts(ins) {
-  if (ins.acompañantesAdultos !== undefined || ins.acompañantesNinos !== undefined) {
-    return { adultos: 1 + (ins.acompañantesAdultos?.length ?? 0), ninos: ins.acompañantesNinos?.length ?? 0 }
-  }
-  return ins.esHijo
-    ? { adultos: 0, ninos: ins.totalPersonas ?? 1 }
-    : { adultos: ins.totalPersonas ?? 1, ninos: 0 }
-}
 
 // Búsqueda sin tildes ni mayúsculas (útil en la puerta: 'maria' encuentra 'María').
 const norm = t => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
@@ -31,20 +20,14 @@ function csvCell(v) {
   return `"${s.replace(/"/g, '""')}"`
 }
 
-// Exporta TODOS los apuntados: Nombre, Adultos, Niños, Total Pagado, ID Transacción.
-export function exportAttendeesCsv(event, inscriptions) {
+// Exporta TODOS los asistentes, una fila por PERSONA única (ver asistentesDe en utils/inscripciones).
+export function exportAttendeesCsv(event, asistentes) {
+  const ninos = asistentes.filter(r => r.esNino).length
   const rows = [
-    ['Nombre', 'Adultos', 'Niños', 'Total Pagado (€)', 'ID Transacción'],
-    ...inscriptions.map(i => {
-      const { adultos, ninos } = getCounts(i)
-      return [
-        nombreAsistente(i),
-        adultos,
-        ninos,
-        i.pagado && i.totalConComision != null ? Number(i.totalConComision).toFixed(2) : '',
-        i.stripePaymentId ?? '',
-      ]
-    }),
+    ['Nº', 'Nombre', 'Tipo', 'Pagado', 'Importe (€)', 'ID Transacción'],
+    ...asistentes.map((r, i) => [i + 1, r.nombre, r.esNino ? 'INFANTIL' : 'ADULTO', r.pagado ? 'Sí' : 'No', r.precio != null ? r.precio.toFixed(2) : '', r.stripePaymentId ?? '']),
+    [],
+    ['TOTAL', asistentes.length, `ADULTOS ${asistentes.length - ninos}`, `NIÑOS ${ninos}`],
   ]
   const csv = '﻿' + rows.map(r => r.map(csvCell).join(',')).join('\r\n')
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }))

@@ -1,8 +1,8 @@
-import { useState, useEffect } from 'react'
-import { collection, query, where, orderBy, onSnapshot, addDoc, deleteDoc, doc, serverTimestamp } from 'firebase/firestore'
+import { useState, useEffect, useMemo } from 'react'
+import { collection, query, where, orderBy, onSnapshot, addDoc, deleteDoc, doc, serverTimestamp, getDocs } from 'firebase/firestore'
 import { db } from '../firebase'
 import { useAuth } from '../contexts/AuthContext'
-import { apuntadoPor, isPendingPayment, nombreAsistente } from '../utils/inscripciones'
+import { isPendingPayment, asistentesDe, normNombre } from '../utils/inscripciones'
 import { ArrowLeft, Download, BarChart2, UserPlus, Check, Loader2, Users, ScanLine, FileSpreadsheet, Trash2, AlertTriangle } from 'lucide-react'
 import EventCheckIn, { exportAttendeesCsv } from './EventCheckIn'
 
@@ -20,24 +20,13 @@ const sharedInput = {
   outline: 'none', boxSizing: 'border-box', fontFamily: 'inherit',
 }
 
-function getInsCounts(ins) {
-  if (ins.acompañantesAdultos !== undefined || ins.acompañantesNinos !== undefined) {
-    return {
-      adultos: 1 + (ins.acompañantesAdultos?.length ?? 0),
-      ninos:   ins.acompañantesNinos?.length ?? 0,
-    }
-  }
-  return ins.esHijo
-    ? { adultos: 0, ninos: ins.totalPersonas ?? 1 }
-    : { adultos: ins.totalPersonas ?? 1, ninos: 0 }
-}
-
 export default function AdminEventControl({ event, onClose }) {
   const [inscriptions, setInscriptions] = useState([])
   const [loading, setLoading] = useState(true)
 
   const [showManual,    setShowManual]    = useState(false)
   const [manualNombre,  setManualNombre]  = useState('')
+  const [manualError,   setManualError]   = useState('')
   const [manualEsHijo,  setManualEsHijo]  = useState(false)
   const [savingManual,  setSavingManual]  = useState(false)
   const [manualDone,    setManualDone]    = useState(false)
@@ -74,29 +63,31 @@ export default function AdminEventControl({ event, onClose }) {
     }, () => setLoading(false))
   }, [event.id])
 
-  // People counts — supports both old (number) and new (named arrays) format
-  const totalAsistentes = inscriptions.reduce((s, i) => s + (i.totalPersonas ?? 1), 0)
-  const adultosTotal    = inscriptions.reduce((s, i) => s + getInsCounts(i).adultos, 0)
-  const ninosTotal      = inscriptions.reduce((s, i) => s + getInsCounts(i).ninos, 0)
+  // Perfiles (directorio): fecha de nacimiento para clasificar adulto / infantil a quien tiene cuenta
+  const [perfiles, setPerfiles] = useState(() => new Map())
+  useEffect(() => {
+    getDocs(collection(db, 'directorio'))
+      .then(snap => setPerfiles(new Map(snap.docs.map(d => [d.id, d.data()]))))
+      .catch(() => {})
+  }, [])
+
+  // UNA fila por persona real y única (lista, contadores y CSV salen de aquí)
+  const asistentes = useMemo(() => asistentesDe(inscriptions, perfiles), [inscriptions, perfiles])
+  const totalAsistentes = asistentes.length
+  const ninosTotal      = asistentes.filter(r => r.esNino).length
+  const adultosTotal    = totalAsistentes - ninosTotal
   const limit           = event.plazasTotal ?? null
   const pct             = limit ? Math.min(100, (totalAsistentes / limit) * 100) : null
   const pctColor        = pct > 80 ? RED : pct > 50 ? GOLD : GREEN
 
   const handleDownload = () => {
     const rows = [
-      ['Nombre', 'Tipo', 'Nº Fallero', 'Acompañantes', 'Total Personas', 'Alergias', 'Nota', 'Origen'],
-      ...inscriptions.map(i => [
-        nombreAsistente(i),
-        i.esHijo ? 'INFANTIL' : 'ADULTO',
-        i.numFallero ?? '—',
-        i.acompañantes ?? 0,
-        i.totalPersonas ?? 1,
-        i.alergias ?? '',
-        i.nota ?? '',
-        i.esManual ? 'Manual' : 'App',
-      ]),
+      ['Nº', 'Nombre', 'Tipo', 'Alergias', 'Nota', 'Origen'],
+      ...asistentes.map((r, i) => [i + 1, r.nombre, r.esNino ? 'INFANTIL' : 'ADULTO', r.alergias ?? '', r.nota ?? '', r.esManual ? 'Manual' : 'App']),
+      [],
+      ['TOTAL', totalAsistentes, `ADULTOS ${adultosTotal}`, `NIÑOS ${ninosTotal}`],
     ]
-    const csv = rows.map(r => r.map(c => `"${c}"`).join(',')).join('\n')
+    const csv = '\uFEFF' + rows.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\r\n')
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
@@ -110,6 +101,9 @@ export default function AdminEventControl({ event, onClose }) {
     e.preventDefault()
     const nombre = manualNombre.trim()
     if (!nombre) return
+    // Una persona = una plaza: no se da de alta a quien ya figura en el evento
+    if (asistentes.some(r => normNombre(r.nombre) === normNombre(nombre))) { setManualError('Esta persona ya está apuntada en este evento'); return }
+    setManualError('')
     setSavingManual(true)
     try {
       await addDoc(collection(db, 'inscripciones'), {
@@ -223,99 +217,46 @@ export default function AdminEventControl({ event, onClose }) {
               </p>
             </div>
           ) : (
-            inscriptions.map((ins, idx) => {
-              const acomp = ins.acompañantes ?? 0
-              const total = ins.totalPersonas ?? 1
-              return (
-                <div
-                  key={ins.id}
-                  style={{ padding: '0.85rem 0', borderBottom: idx < inscriptions.length - 1 ? '1px solid rgba(255,255,255,0.05)' : 'none' }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.75rem' }}>
-                    {/* Order-number avatar */}
-                    <div style={{ width: 36, height: 36, flexShrink: 0, background: ins.esHijo ? 'rgba(16,185,129,0.1)' : 'rgba(212,175,55,0.1)', border: `1px solid ${ins.esHijo ? 'rgba(16,185,129,0.25)' : 'rgba(212,175,55,0.25)'}`, borderRadius: 10, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', marginTop: 1, gap: 1 }}>
-                      <span style={{ fontSize: '0.6rem', fontWeight: 800, color: ins.esHijo ? '#10b981' : GOLD, lineHeight: 1, letterSpacing: '0.04em' }}>
-                        #{ins.numeroOrden ?? idx + 1}
-                      </span>
-                      <span style={{ fontSize: '0.75rem', lineHeight: 1 }}>{ins.esHijo ? '👦' : '👤'}</span>
-                    </div>
-                    {/* Content */}
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      {/* Name + badges row */}
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap', marginBottom: (acomp > 0 || ins.alergias || ins.nota || ins.telefono) ? 4 : 0 }}>
-                        <span style={{ fontSize: '0.9rem', fontWeight: '700', color: 'white' }}>{nombreAsistente(ins)}</span>
-                        {apuntadoPor(ins) && <span style={{ fontSize: '0.68rem', color: 'rgba(255,255,255,0.5)' }}>· Apuntado por {apuntadoPor(ins)}</span>}
-                        <TypeBadge esHijo={ins.esHijo} />
-                        {ins.esManual && <ManualBadge />}
-                      </div>
-                      {ins.telefono && (
-                        <div style={{ marginBottom: 3 }}>
-                          <a
-                            href={`tel:${ins.telefono}`}
-                            style={{ fontSize: '0.72rem', fontWeight: '700', color: INDIGO, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                          >
-                            📞 {ins.telefono}
-                          </a>
-                        </div>
-                      )}
-                      {/* Companion breakdown */}
-                      {ins.acompañantesAdultos !== undefined || ins.acompañantesNinos !== undefined ? (
-                        <div style={{ marginTop: 4, display: 'flex', flexDirection: 'column', gap: 3 }}>
-                          {(ins.acompañantesAdultos ?? []).map((a, idx) => (
-                            <div key={`a${idx}`} style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.7rem', color: 'rgba(255,255,255,0.5)' }}>
-                              <span style={{ padding: '1px 6px', background: 'rgba(59,130,246,0.12)', border: '1px solid rgba(59,130,246,0.28)', borderRadius: 20, fontSize: '0.58rem', fontWeight: '800', color: '#3b82f6', flexShrink: 0, letterSpacing: '0.04em' }}>👤 ADULTO</span>
-                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.nombre || `Adulto ${idx + 1}`}</span>
-                            </div>
-                          ))}
-                          {(ins.acompañantesNinos ?? []).map((n, idx) => (
-                            <div key={`n${idx}`} style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.7rem', color: 'rgba(255,255,255,0.5)' }}>
-                              <span style={{ padding: '1px 6px', background: 'rgba(249,115,22,0.12)', border: '1px solid rgba(249,115,22,0.28)', borderRadius: 20, fontSize: '0.58rem', fontWeight: '800', color: '#f97316', flexShrink: 0, letterSpacing: '0.04em' }}>🧒 NIÑO/A</span>
-                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{n.nombre || `Niño/a ${idx + 1}`}</span>
-                            </div>
-                          ))}
-                          {(ins.acompañantesAdultos?.length > 0 || ins.acompañantesNinos?.length > 0) && (
-                            <span style={{ display: 'inline-block', marginTop: 2, padding: '1px 7px', background: 'rgba(212,175,55,0.12)', border: '1px solid rgba(212,175,55,0.25)', borderRadius: 20, fontSize: '0.63rem', fontWeight: '800', color: GOLD }}>
-                              {ins.totalPersonas ?? 1} personas total
-                            </span>
-                          )}
-                        </div>
-                      ) : acomp > 0 ? (
-                        <div style={{ fontSize: '0.72rem', color: 'rgba(255,255,255,0.45)', marginBottom: 3, display: 'flex', alignItems: 'center', gap: 4 }}>
-                          <Users size={10} color="rgba(255,255,255,0.3)" />
-                          <span>Titular + {acomp} acompañante{acomp > 1 ? 's' : ''}</span>
-                          <span style={{ display: 'inline-block', padding: '0px 7px', background: 'rgba(212,175,55,0.12)', border: '1px solid rgba(212,175,55,0.25)', borderRadius: 20, fontSize: '0.65rem', fontWeight: '800', color: GOLD }}>
-                            {total} personas
-                          </span>
-                        </div>
-                      ) : null}
-                      {/* Alergias (highlighted) */}
-                      {ins.alergias && (
-                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 8px', background: 'rgba(251,191,36,0.1)', border: '1px solid rgba(251,191,36,0.28)', borderRadius: 8, marginBottom: 3 }}>
-                          <span style={{ fontSize: '0.7rem', fontWeight: '700', color: '#fbbf24' }}>🌾 {ins.alergias}</span>
-                        </div>
-                      )}
-                      {/* Nota */}
-                      {ins.nota && (
-                        <div style={{ fontSize: '0.7rem', color: 'rgba(255,255,255,0.32)', fontStyle: 'italic' }}>
-                          📝 {ins.nota}
-                        </div>
-                      )}
-                    </div>
-                    {/* Baja manual — sólo admin/directiva */}
-                    {isStaff && (
-                      <button
-                        onClick={() => { setBajaError(''); setBajaTarget(ins) }}
-                        title="Anular inscripción"
-                        aria-label={`Anular inscripción de ${nombreAsistente(ins)}`}
-                        style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 4, padding: '6px 9px', background: 'rgba(206,17,38,0.08)', border: '1px solid rgba(206,17,38,0.3)', borderRadius: 9, color: RED, fontSize: '0.68rem', fontWeight: 700, cursor: 'pointer', minHeight: 'auto', minWidth: 'auto' }}
-                      >
-                        <Trash2 size={12} /> Dar de baja
-                      </button>
-                    )}
+            asistentes.map((r, idx) => (
+              <div key={r.key} style={{ padding: '0.75rem 0', borderBottom: idx < asistentes.length - 1 ? '1px solid rgba(255,255,255,0.05)' : 'none' }}>
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.75rem' }}>
+                  <div style={{ width: 36, height: 36, flexShrink: 0, background: r.esNino ? 'rgba(16,185,129,0.1)' : 'rgba(212,175,55,0.1)', border: `1px solid ${r.esNino ? 'rgba(16,185,129,0.25)' : 'rgba(212,175,55,0.25)'}`, borderRadius: 10, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 1 }}>
+                    <span style={{ fontSize: '0.6rem', fontWeight: 800, color: r.esNino ? '#10b981' : GOLD, lineHeight: 1, letterSpacing: '0.04em' }}>#{idx + 1}</span>
+                    <span style={{ fontSize: '0.75rem', lineHeight: 1 }}>{r.esNino ? '👦' : '👤'}</span>
                   </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    {/* Sólo el nombre individual del asistente + su tipo */}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap', marginBottom: (r.alergias || r.nota || r.telefono) ? 4 : 0 }}>
+                      <span style={{ fontSize: '0.9rem', fontWeight: '700', color: 'white' }}>{r.nombre}</span>
+                      <TypeBadge esHijo={r.esNino} />
+                      {r.esManual && <ManualBadge />}
+                    </div>
+                    {r.telefono && (
+                      <div style={{ marginBottom: 3 }}>
+                        <a href={`tel:${r.telefono}`} style={{ fontSize: '0.72rem', fontWeight: '700', color: INDIGO, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 4 }}>📞 {r.telefono}</a>
+                      </div>
+                    )}
+                    {r.alergias && (
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 8px', background: 'rgba(251,191,36,0.1)', border: '1px solid rgba(251,191,36,0.28)', borderRadius: 8, marginBottom: 3 }}>
+                        <span style={{ fontSize: '0.7rem', fontWeight: '700', color: '#fbbf24' }}>🌾 {r.alergias}</span>
+                      </div>
+                    )}
+                    {r.nota && <div style={{ fontSize: '0.7rem', color: 'rgba(255,255,255,0.32)', fontStyle: 'italic' }}>📝 {r.nota}</div>}
+                  </div>
+                  {/* Baja manual — sólo staff. En una inscripción clásica con acompañantes la baja es de toda la inscripción (fila del titular). */}
+                  {isStaff && r.esTitularDoc && (
+                    <button
+                      onClick={() => { setBajaError(''); setBajaTarget(r.ins) }}
+                      title="Anular inscripción"
+                      aria-label={`Anular inscripción de ${r.nombre}`}
+                      style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 4, padding: '6px 9px', background: 'rgba(206,17,38,0.08)', border: '1px solid rgba(206,17,38,0.3)', borderRadius: 9, color: RED, fontSize: '0.68rem', fontWeight: 700, cursor: 'pointer', minHeight: 'auto' }}
+                    >
+                      <Trash2 size={12} /> Dar de baja
+                    </button>
+                  )}
                 </div>
-              )
-            })
+              </div>
+            ))
           )}
         </div>
 
@@ -354,7 +295,7 @@ export default function AdminEventControl({ event, onClose }) {
                     </label>
                     <input
                       required autoFocus
-                      value={manualNombre} onChange={e => setManualNombre(e.target.value)}
+                      value={manualNombre} onChange={e => { setManualNombre(e.target.value); setManualError('') }}
                       placeholder="Ej: María García López"
                       style={sharedInput}
                       onFocus={e => e.target.style.borderColor = INDIGO}
@@ -374,6 +315,7 @@ export default function AdminEventControl({ event, onClose }) {
                       ))}
                     </div>
                   </div>
+                  {manualError && <p style={{ margin: 0, fontSize: '0.78rem', fontWeight: 700, color: '#ff8080' }}>⚠️ {manualError}</p>}
                   <button type="submit" disabled={savingManual || !manualNombre.trim()}
                     style={{ minHeight: '44px', background: savingManual || !manualNombre.trim() ? 'rgba(129,140,248,0.2)' : 'rgba(129,140,248,0.25)', border: '1px solid rgba(129,140,248,0.4)', borderRadius: 12, color: INDIGO, fontSize: '0.88rem', fontWeight: '700', cursor: savingManual || !manualNombre.trim() ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.4rem' }}>
                     {savingManual ? <Loader2 size={15} style={{ animation: 'falla-spin 0.8s linear infinite' }} /> : <><UserPlus size={15} /> Confirmar inscripción</>}
@@ -388,7 +330,7 @@ export default function AdminEventControl({ event, onClose }) {
         {!loading && inscriptions.length > 0 && (
           <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.6rem', flexShrink: 0 }}>
             <button
-              onClick={() => exportAttendeesCsv(event, inscriptions)}
+              onClick={() => exportAttendeesCsv(event, asistentes)}
               style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.4rem', minHeight: 46, background: 'rgba(212,175,55,0.1)', border: '1px solid rgba(212,175,55,0.35)', borderRadius: 12, color: GOLD, fontSize: '0.82rem', fontWeight: 700, cursor: 'pointer' }}
             >
               <FileSpreadsheet size={15} /> Exportar Lista
