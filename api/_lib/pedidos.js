@@ -53,6 +53,7 @@ export async function resolveLineas(db, payerUid, asistentes, ev) {
 
   const keys = new Set()
   const ids  = new Set([payerUid])
+  const childIds = new Set()   // perfiles infantiles: users/{childId}
   const raw  = []
   for (const a of asistentes) {
     const tipo = a?.tipo
@@ -60,6 +61,11 @@ export async function resolveLineas(db, payerUid, asistentes, ev) {
     if (tipo === 'titular') {
       if (keys.has(payerUid)) throw new PricingError('Asistente repetido')
       keys.add(payerUid); raw.push({ tipo, uid: payerUid }); continue
+    }
+    if (tipo === 'hijo' && typeof a.uid === 'string' && a.uid) {
+      // Perfil infantil con ID permanente (users/{childId})
+      if (keys.has(a.uid)) throw new PricingError('Asistente repetido')
+      keys.add(a.uid); childIds.add(a.uid); raw.push({ tipo, childId: a.uid }); continue
     }
     if (tipo === 'hijo') {
       const key = typeof a.key === 'string' ? a.key : ''
@@ -81,18 +87,43 @@ export async function resolveLineas(db, payerUid, asistentes, ev) {
 
   const snaps = await db.getAll(...[...ids].map(id => db.collection('falleros').doc(id)))
   const docs  = new Map(snaps.map(s => [s.id, s.exists ? s.data() : null]))
+  // Perfiles infantiles pedidos por id…
+  const children = new Map()
+  if (childIds.size) {
+    const cs = await db.getAll(...[...childIds].map(id => db.collection('users').doc(id)))
+    for (const s of cs) if (s.exists) children.set(s.id, s.data())
+  }
+  // …y los que llegan con la clave antigua (`<uidPadre>|h<i>`): si ese hijo ya tiene perfil con ID
+  // permanente, la plaza se guarda con SU id (una sola identidad, se le apunte por donde se le apunte).
+  const legacyToChild = new Map()
+  for (const r of raw) {
+    if (r.tipo !== 'hijo' || !r.key) continue
+    const q = await db.collection('users').where('legacyKeys', 'array-contains', r.key).limit(1).get()
+    if (!q.empty) { legacyToChild.set(r.key, q.docs[0].id); children.set(q.docs[0].id, q.docs[0].data()) }
+  }
   const payer = docs.get(payerUid)
   if (!payer) throw new PricingError('Tu perfil de fallero no existe')
   const today = madridToday()
   const catByAge = (dob, unknown) => { const age = ageYears(dob, today); return age == null ? unknown : (age <= CHILD_MAX_AGE ? 'nino' : 'adulto') }
 
   const lineas = raw.map(r => {
-    let categoria, asistenteUid = null, asistenteKey = null, asistenteNombre
+    let categoria, asistenteUid = null, asistenteKey = null, asistenteNombre, sinApp = false
     if (r.tipo === 'titular' || ((r.tipo === 'familiar' || r.tipo === 'fallero') && r.uid)) {
       const d = docs.get(r.uid)
       if (!d) throw new PricingError('Fallero no encontrado')
       categoria = catByAge(d.fechaNacimiento, 'adulto')      // sin fecha → adulto (no demostrable)
       asistenteUid = r.uid; asistenteKey = r.uid; asistenteNombre = fullName(d)
+    } else if (r.tipo === 'hijo' && (r.childId || legacyToChild.has(r.key))) {
+      const childId = r.childId ?? legacyToChild.get(r.key)
+      const c = children.get(childId)
+      if (!c) throw new PricingError('Perfil infantil no encontrado')
+      // Por id sólo lo apunta quien lo gestiona o un familiar suyo (por clave antigua, como hasta ahora)
+      if (r.childId && !(c.managedBy ?? []).includes(payerUid) && !(c.familiares ?? []).includes(payerUid)) {
+        throw new PricingError('No puedes inscribir a este menor')
+      }
+      categoria = catByAge(c.fechaNacimiento, 'nino')        // sin fecha → infantil
+      asistenteUid = childId; asistenteKey = childId; asistenteNombre = c.nombre ?? 'Hijo/a'
+      sinApp = c.hasAuthAccount !== true
     } else if (r.tipo === 'hijo') {
       const h = docs.get(r.parent)?.hijos?.[r.idx]
       if (h == null) throw new PricingError('Hijo del censo no encontrado')
@@ -101,7 +132,7 @@ export async function resolveLineas(db, payerUid, asistentes, ev) {
     } else {
       categoria = r.categoria; asistenteNombre = `${r.nombre} ${r.apellidos}`
     }
-    return { tipo: r.tipo, asistenteUid, asistenteKey, asistenteNombre, categoria, precioNetoCent: priceFor(categoria) }
+    return { tipo: r.tipo, asistenteUid, asistenteKey, asistenteNombre, categoria, precioNetoCent: priceFor(categoria), ...(sinApp && { asistenteSinApp: true }) }
   })
 
   return { lineas, pagadorNombre: fullName(payer) }
@@ -120,6 +151,9 @@ export function buildInscripcion({ eventId, eventoTitulo = '', pedidoId, pagador
     asistenteKey:    linea.asistenteKey,
     asistenteNombre: linea.asistenteNombre,
     categoria:       linea.categoria,
+    esInfantil:      linea.categoria === 'nino',
+    // Menor con ID propio pero sin login: el check-in se lo hace quien le apuntó
+    ...(linea.asistenteSinApp && { asistenteSinApp: true }),
     precioNetoCent:  linea.precioNetoCent,
     pagado:          false,
     estadoPago:      cobraOnline ? 'pendiente' : null,

@@ -61,7 +61,7 @@ function Ticket({ ins, event, isPayer, holderName, myUid }) {
   const accent  = entered ? MUTED : isPayer ? GOLD : BLUE
   // Persona de la entrada: en el modelo de grupo cada doc es una persona (puede ser un invitado mío)
   const personName = ins.modelo === 2 ? (ins.asistenteNombre || holderName) : holderName
-  const isGuestDoc = ins.modelo === 2 && !ins.asistenteUid
+  const isGuestDoc = ins.modelo === 2 && (!ins.asistenteUid || ins.asistenteSinApp === true)
   const enteredAt  = toDate(mine.at)
 
   return (
@@ -387,7 +387,7 @@ export default function UserWallet({ events, onClose }) {
       // Grupo: mis invitados sin app son OTROS documentos del mismo pedido
       if (current.isPayer) for (const t of tickets) {
         const x = t.ins
-        if (x.modelo === 2 && x.pedidoId === current.ins.pedidoId && x.id !== current.ins.id && !x.asistenteUid) {
+        if (x.modelo === 2 && x.pedidoId === current.ins.pedidoId && x.id !== current.ins.id && (!x.asistenteUid || x.asistenteSinApp === true)) {
           rows.push({ person: getPersons(x)[0], isMe: false, entered: x.checkIn === true })
         }
       }

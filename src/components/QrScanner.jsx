@@ -33,7 +33,7 @@ function resolveUid(uid, inscriptions, event) {
     if (!isEligible(ins, event) || ins.esManual) continue
     if (ins.modelo === 2) {
       if (ins.asistenteUid === uid) mine.push(row(ins, getPersons(ins)[0]))
-      else if (ins.pagadorUid === uid && !ins.asistenteUid) guests.push(row(ins, getPersons(ins)[0]))
+      else if (ins.pagadorUid === uid && (!ins.asistenteUid || ins.asistenteSinApp === true)) guests.push(row(ins, getPersons(ins)[0]))
       continue
     }
     const persons = getPersons(ins)

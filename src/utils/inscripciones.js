@@ -84,7 +84,7 @@ export function asistentesDe(inscripciones, perfiles = new Map()) {
     if (ins.anulada === true || isPendingPayment(ins)) continue
     if (ins.modelo === 2) {
       const uid = ins.asistenteUid ?? null
-      const declarado = ins.categoria === 'nino'
+      const declarado = ins.categoria === 'nino' || ins.esInfantil === true
       push(ins, { nombre: ins.asistenteNombre || '—', uid, esNino: uid ? porPerfil(uid, declarado) : declarado,
         esTitularDoc: true, checkIn: ins.checkIn === true, alergias: ins.alergias ?? null, nota: ins.nota ?? null, telefono: null,
         precio: ins.precioNetoCent != null ? ins.precioNetoCent / 100 : null })

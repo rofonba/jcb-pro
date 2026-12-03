@@ -21,6 +21,7 @@ import { X, Loader2, Check, Search, UserPlus, Users, Trash2, AlertCircle, Chevro
 import { db } from '../firebase'
 import { useAuth } from '../contexts/AuthContext'
 import { useFamilia } from '../hooks/useFamilia'
+import { useMisHijos, esInfantil } from '../utils/hijos'
 import { PENDING_TTL_MS } from '../utils/inscripciones'
 import { checkStripeMode } from '../utils/stripeMode'
 
@@ -106,6 +107,7 @@ function Content({ event, onClose, onSuccess }) {
   const isStaff = fallero?.rol === 'admin' || fallero?.rol === 'directiva'
   const { members: familia } = useFamilia(uid, fallero?.familiaUids ?? [])
   const taken = useTaken(event.id, uid)
+  const { hijos: misHijos, deFamilia: hijosDeFamilia } = useMisHijos(uid)
   const [cancelling, setCancelling] = useState(false)
   // Borra mis reservas pendientes (las reglas lo permiten al pagador/dueño mientras no estén pagadas)
   const deleteMyPending = () => Promise.allSettled(taken.mine.map(m => deleteDoc(doc(db, 'inscripciones', m.id))))
@@ -134,13 +136,21 @@ function Content({ event, onClose, onSuccess }) {
     const rows = []
     if (uid && fallero) rows.push({ key: uid, tipo: 'titular', uid, nombre: fullName(fallero), sub: 'Tú', categoria: catAdult(fallero.fechaNacimiento) })
     for (const m of familia) rows.push({ key: m.uid, tipo: 'familiar', uid: m.uid, nombre: fullName(m), sub: 'Familiar', categoria: catAdult(m.fechaNacimiento) })
+    // Hijos/as con perfil propio (users/{childId}): la plaza se guarda con SU id permanente
+    const cubiertas = new Set()
+    for (const c of [...misHijos, ...hijosDeFamilia]) {
+      ;(c.legacyKeys ?? []).forEach(k => cubiertas.add(k))
+      rows.push({ key: c.id, tipo: 'hijo', uid: c.id, childId: c.id, legacyKeys: c.legacyKeys ?? [], nombre: c.nombre, sinApp: c.hasAuthAccount !== true,
+        sub: misHijos.includes(c) ? 'Hijo/a' : 'Hijo/a de un familiar', categoria: esInfantil(c) ? 'nino' : 'adulto' })
+    }
+    // Hijos del formato antiguo que aún no tienen perfil (se convierten al abrir Mi perfil)
     ;(fallero?.hijos ?? []).forEach((h, i) => {
       const nombre = typeof h === 'string' ? h : h?.nombre
-      if (!nombre) return
+      if (!nombre || cubiertas.has(`${uid}|h${i}`)) return
       rows.push({ key: `${uid}|h${i}`, tipo: 'hijo', nombre, sub: 'Hijo/a', categoria: catHijo(typeof h === 'object' ? h?.fechaNacimiento : null) })
     })
     return rows
-  }, [uid, fallero, familia])
+  }, [uid, fallero, familia, misHijos, hijosDeFamilia])
   const block1Keys = useMemo(() => new Set(block1.map(r => r.key)), [block1])
 
   const inCart   = key => cart.some(l => l.key === key)
@@ -158,6 +168,7 @@ function Content({ event, onClose, onSuccess }) {
     setBusy(true); setError('')
     const asistentes = cart.map(l =>
       l.tipo === 'titular' ? { tipo: 'titular' }
+      : l.childId           ? { tipo: 'hijo', uid: l.childId }
       : l.tipo === 'hijo'   ? { tipo: 'hijo', key: l.key }
       : l.uid               ? { tipo: l.tipo, uid: l.uid }
       : { tipo: l.tipo, uid: null, nombre: l.nombreLibre, apellidos: l.apellidosLibre, categoria: l.categoria })
@@ -186,7 +197,8 @@ function Content({ event, onClose, onSuccess }) {
             nombre: fullName(fallero),   // compatibilidad con las vistas clásicas ("pagada por")
             tipo: l.tipo, asistenteUid: l.uid ?? null, asistenteKey,
             asistenteNombre: l.uid || l.tipo === 'hijo' ? l.nombre : `${l.nombreLibre} ${l.apellidosLibre}`,
-            categoria: l.categoria, precioNetoCent: paid ? priceOf(l.categoria) : 0,
+            categoria: l.categoria, esInfantil: l.categoria === 'nino', ...(l.childId && l.sinApp && { asistenteSinApp: true }),
+            precioNetoCent: paid ? priceOf(l.categoria) : 0,
             pagado: false, estadoPago: null, checkIn: false, createdAt: serverTimestamp(),
             ...(manualStaff && esManualLine(l) && { pagoManual: true }),   // alta por staff: pago manual / efectivo
           })
@@ -308,13 +320,17 @@ function Block1({ rows, taken, inCart, onToggle }) {
       <SectionTitle icon={<Users size={13} />} n={1}>Mi familia e hijos</SectionTitle>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         {rows.map(r => {
-          const t = taken.byKey.get(r.key)
+          // Ocupado por su id permanente o por cualquiera de sus claves antiguas (lo apuntó el otro progenitor)
+          const t = taken.byKey.get(r.key) ?? (r.legacyKeys ?? []).map(k => taken.byKey.get(k)).find(Boolean)
           const checked = inCart(r.key)
           return (
             <label key={r.key} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '0.7rem 0.85rem', borderRadius: 12, cursor: t ? 'not-allowed' : 'pointer', background: checked ? 'rgba(212,175,55,0.1)' : 'rgba(255,255,255,0.04)', border: `1.5px solid ${checked ? 'rgba(212,175,55,0.45)' : 'rgba(255,255,255,0.08)'}`, opacity: t ? 0.55 : 1 }}>
               <input type="checkbox" checked={checked} disabled={!!t} onChange={() => onToggle(r)} style={{ width: 20, height: 20, accentColor: GOLD, flexShrink: 0 }} />
               <div style={{ minWidth: 0, flex: 1 }}>
-                <div style={{ fontSize: '0.9rem', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{r.nombre}</div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                  <span style={{ fontSize: '0.9rem', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{r.nombre}</span>
+                  {r.categoria === 'nino' && <span style={{ flexShrink: 0, padding: '1px 7px', borderRadius: 20, fontSize: '0.55rem', fontWeight: 900, letterSpacing: '0.06em', color: GREEN, background: 'rgba(16,185,129,0.12)', border: '1px solid rgba(16,185,129,0.35)' }}>INFANTIL</span>}
+                </div>
                 <div style={{ fontSize: '0.7rem', color: t ? '#fbbf24' : 'rgba(255,255,255,0.45)' }}>
                   {t ? takenText(t, r.tipo === 'titular') : `${r.sub} · ${r.categoria === 'nino' ? 'Infantil' : 'Adulto'}`}
                 </div>

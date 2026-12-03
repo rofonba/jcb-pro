@@ -13,6 +13,7 @@ import { useFamilia } from '../hooks/useFamilia'
 import { QRCodeSVG } from 'qrcode.react'
 import QrPass from './QrPass'
 import { getCheckInState } from '../utils/checkIn'
+import { useMisHijos, useMigrarHijosAntiguos, crearHijo, actualizarHijo, vincularHijo, compartirConFamilia, edadDe, esInfantil } from '../utils/hijos'
 import { enviarNotificacionFCM } from '../services/fcmService'
 import {
   Download, Users, ChevronRight, X, Loader2,
@@ -392,137 +393,169 @@ function CarnetDigital({ uid, nombre, numeroCenso, distintivo, altaYear, rol, is
   )
 }
 
-// ─── Gestión de hijos ─────────────────────────────────────────────────────────
-function normalizeHijo(h) {
-  if (typeof h === 'string') return { nombre: h, fechaNacimiento: null }
-  return h ?? { nombre: '', fechaNacimiento: null }
-}
-
+// ─── 👶 Mis hijos/as: perfiles infantiles con ID permanente (users/{childId}) ──────────────
+// Cada hijo/a es una entidad propia desde el alta: su ID no cambiará nunca y será el de su cuenta
+// cuando la active, conservando historial y carnet. Ver src/utils/hijos.js.
 function HijosSection({ fallero, userId, onUpdate }) {
-  const hijos = (fallero?.hijos ?? []).map(normalizeHijo)
-  const [adding,     setAdding]     = useState(false)
-  const [editingIdx, setEditingIdx] = useState(null)
-  const [newNombre,  setNewNombre]  = useState('')
-  const [newFecha,   setNewFecha]   = useState('')
-  const [editNombre, setEditNombre] = useState('')
-  const [editFecha,  setEditFecha]  = useState('')
-  const [saving,     setSaving]     = useState(false)
+  const { familiaUids } = useFamilia(userId, fallero?.familiaUids ?? [])
+  const { hijos, deFamilia, loading } = useMisHijos(userId)
+  // Los hijos guardados con el formato antiguo se convierten solos a perfiles con ID permanente
+  useMigrarHijosAntiguos({ uid: userId, fallero, hijos, deFamilia, familiaUids, loading })
+  // Mi familia actual debe poder verlos (para apuntarlos a eventos o vincularse como progenitor)
+  const famKey = familiaUids.join(',')
+  useEffect(() => { hijos.forEach(c => compartirConFamilia(c, familiaUids)) }, [hijos, famKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const saveArray = async (newArr) => {
-    setSaving(true)
-    try {
-      await updateDoc(doc(db, 'falleros', userId), { hijos: newArr })
-      await syncDirectorio(userId, { ...fallero, hijos: newArr })   // mantiene el directorio al día
-      onUpdate({ hijos: newArr })
-    } finally { setSaving(false) }
+  const cubiertas = new Set(hijos.flatMap(c => c.legacyKeys ?? []))
+  const pendientesLegacy = (Array.isArray(fallero?.hijos) ? fallero.hijos : [])
+    .map((h, i) => ({ key: `${userId}|h${i}`, nombre: typeof h === 'string' ? h : (h?.nombre ?? ''), fechaNacimiento: typeof h === 'object' ? (h?.fechaNacimiento ?? null) : null }))
+    .filter(h => h.nombre && !cubiertas.has(h.key))
+
+  const EMPTY = { nombre: '', fechaNacimiento: '', alergias: '' }
+  const [form,    setForm]    = useState(null)      // alta: { nombre, fechaNacimiento, alergias }
+  const [editing, setEditing] = useState(null)      // { id, nombre, fechaNacimiento, alergias }
+  const [busy,    setBusy]    = useState(false)
+  const [error,   setError]   = useState('')
+  const [info,    setInfo]    = useState('')
+
+  const run = async (fn) => {
+    setBusy(true); setError(''); setInfo('')
+    try { await fn() } catch (err) { setError(err?.message || 'No se pudo guardar.') } finally { setBusy(false) }
   }
+  const add = () => run(async () => {
+    const r = await crearHijo({ uid: userId, fallero, familiaUids, deFamilia, ...form })
+    onUpdate({ hijos: r.hijos })
+    setInfo(r.vinculado ? 'Ya estaba dado de alta por un familiar: lo hemos vinculado a tu perfil, con su mismo ID.' : 'Hijo/a añadido con su ID permanente.')
+    setForm(null)
+  })
+  const save = () => run(async () => {
+    const child = hijos.find(c => c.id === editing.id)
+    const r = await actualizarHijo({ uid: userId, fallero, child, ...editing })
+    onUpdate({ hijos: r.hijos })
+    setEditing(null)
+  })
+  const link = (child) => run(async () => {
+    await vincularHijo({ uid: userId, child })
+    setInfo(`${child.nombre} vinculado a tu perfil, con su mismo ID.`)
+  })
 
-  const addHijo = async () => {
-    const nombre = newNombre.trim()
-    if (!nombre) return
-    await saveArray([...hijos, { nombre, fechaNacimiento: newFecha || null }])
-    setNewNombre(''); setNewFecha(''); setAdding(false)
-  }
-
-  const startEdit = (i) => {
-    setEditingIdx(i)
-    setEditNombre(hijos[i].nombre)
-    setEditFecha(hijos[i].fechaNacimiento ?? '')
-  }
-
-  const saveEdit = async () => {
-    const nombre = editNombre.trim()
-    if (!nombre) return
-    const next = hijos.map((h, i) => i === editingIdx ? { nombre, fechaNacimiento: editFecha || null } : h)
-    await saveArray(next)
-    setEditingIdx(null)
-  }
-
-  const removeHijo = (i) => saveArray(hijos.filter((_, j) => j !== i))
+  const input = { padding: '10px 14px', background: BG, border: `1.5px solid ${BORDER}`, borderRadius: 12, fontSize: 14, color: TEXT, outline: 'none', fontFamily: 'inherit', width: '100%', boxSizing: 'border-box' }
+  const fields = (v, set) => (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <input value={v.nombre} onChange={e => set({ ...v, nombre: e.target.value })} placeholder="Nombre y apellidos" style={input} />
+      <label style={{ fontSize: 11, fontWeight: 600, color: TEXT2 }}>Fecha de nacimiento (obligatoria)
+        <input type="date" value={v.fechaNacimiento ?? ''} max={new Date().toISOString().slice(0, 10)} onChange={e => set({ ...v, fechaNacimiento: e.target.value })} style={{ ...input, marginTop: 4 }} />
+      </label>
+      <input value={v.alergias ?? ''} onChange={e => set({ ...v, alergias: e.target.value })} placeholder="Alergias / intolerancias (opcional)" style={input} />
+    </div>
+  )
+  const actions = (onOk, okLabel, onCancel, ok) => (
+    <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+      <button type="button" onClick={onCancel} style={{ flex: 1, minHeight: 42, background: BORDER, color: MUTED, border: 'none', borderRadius: 10, fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>Cancelar</button>
+      <button type="button" onClick={onOk} disabled={busy || !ok}
+        style={{ flex: 2, minHeight: 42, background: busy || !ok ? `${GOLD}50` : `linear-gradient(135deg, ${GOLD}, #8a6f1a)`, color: WHITE, border: 'none', borderRadius: 10, fontSize: 13, fontWeight: 700, cursor: busy || !ok ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+        {busy ? <Loader2 size={14} style={{ animation: 'falla-spin 0.8s linear infinite' }} /> : okLabel}
+      </button>
+    </div>
+  )
+  const valid = v => v && v.nombre.trim().length >= 2 && !!v.fechaNacimiento
 
   return (
     <Card>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: hijos.length > 0 || adding ? 14 : 0 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <Baby size={16} color={GOLD} />
-          <span style={{ fontSize: 14, fontWeight: 700, color: TEXT }}>Hijos/as</span>
+          <span style={{ fontSize: 14, fontWeight: 700, color: TEXT }}>👶 Mis hijos/as</span>
           {hijos.length > 0 && (
-            <span style={{ background: `${GOLD}18`, color: GOLD, fontSize: 10, fontWeight: 700, padding: '1px 7px', borderRadius: 20, border: `1px solid ${GOLD}35` }}>
-              {hijos.length}
-            </span>
+            <span style={{ background: `${GOLD}18`, color: GOLD, fontSize: 10, fontWeight: 700, padding: '1px 7px', borderRadius: 20, border: `1px solid ${GOLD}35` }}>{hijos.length}</span>
           )}
         </div>
-        {!adding && editingIdx === null && (
-          <button onClick={() => setAdding(true)} style={{ background: `${GOLD}14`, color: GOLD, border: `1.5px solid ${GOLD}40`, borderRadius: 10, padding: '6px 12px', fontSize: 12, fontWeight: 700, cursor: 'pointer', minHeight: 'auto', display: 'flex', alignItems: 'center', gap: 4 }}>
-            <Plus size={13} /> Añadir
+        {!form && (
+          <button onClick={() => { setForm(EMPTY); setEditing(null); setError(''); setInfo('') }}
+            style={{ background: `${GOLD}14`, color: GOLD, border: `1.5px solid ${GOLD}40`, borderRadius: 10, padding: '6px 12px', fontSize: 12, fontWeight: 700, cursor: 'pointer', minHeight: 'auto', display: 'flex', alignItems: 'center', gap: 4 }}>
+            <Plus size={13} /> Añadir hijo/a
           </button>
         )}
       </div>
 
-      {hijos.map((h, i) => {
-        const age = calcAge(h.fechaNacimiento)
+      {info  && <p style={{ margin: '0 0 10px', fontSize: 12, fontWeight: 600, color: GREEN }}>✅ {info}</p>}
+      {error && <p style={{ margin: '0 0 10px', fontSize: 12, fontWeight: 600, color: RED }}>⚠️ {error}</p>}
+      {loading && <p style={{ margin: 0, fontSize: 12, color: MUTED }}>Cargando…</p>}
+
+      {hijos.map(c => {
+        const edad = edadDe(c.fechaNacimiento)
+        const infantil = esInfantil(c)
+        const isEd = editing?.id === c.id
         return (
-          <div key={i} style={{ borderTop: `1px solid ${BORDER}` }}>
-            {editingIdx === i ? (
-              <div style={{ padding: '10px 0', display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <input value={editNombre} onChange={e => setEditNombre(e.target.value)} placeholder="Nombre" style={{ padding: '8px 12px', background: BG, border: `1.5px solid ${BORDER}`, borderRadius: 10, fontSize: 13, color: TEXT, outline: 'none', fontFamily: 'inherit' }} onFocus={e => e.target.style.borderColor = GOLD} onBlur={e => e.target.style.borderColor = BORDER} />
-                <input type="date" value={editFecha} onChange={e => setEditFecha(e.target.value)} style={{ padding: '8px 12px', background: BG, border: `1.5px solid ${BORDER}`, borderRadius: 10, fontSize: 13, color: TEXT, outline: 'none', fontFamily: 'inherit' }} onFocus={e => e.target.style.borderColor = GOLD} onBlur={e => e.target.style.borderColor = BORDER} />
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <button onClick={saveEdit} disabled={saving || !editNombre.trim()} style={{ flex: 1, background: GOLD, color: WHITE, border: 'none', borderRadius: 10, padding: '8px', fontSize: 12, fontWeight: 700, cursor: saving ? 'not-allowed' : 'pointer', minHeight: 'auto', opacity: !editNombre.trim() ? 0.5 : 1 }}>
-                    {saving ? '…' : '💾 Guardar'}
-                  </button>
-                  <button onClick={() => setEditingIdx(null)} style={{ background: BORDER, color: MUTED, border: 'none', borderRadius: 10, padding: '8px 12px', cursor: 'pointer', minHeight: 'auto', display: 'flex', alignItems: 'center' }}>
-                    <X size={14} />
-                  </button>
-                </div>
-              </div>
+          <div key={c.id} style={{ padding: '12px 0', borderTop: `1px solid ${BORDER}` }}>
+            {isEd ? (
+              <>
+                {fields(editing, setEditing)}
+                {actions(save, '💾 Guardar', () => setEditing(null), valid(editing))}
+              </>
             ) : (
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 0' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <div style={{ width: 32, height: 32, background: `${GOLD}14`, borderRadius: 10, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 16 }}>
-                    {age !== null && age < 13 ? '🧒' : '👦'}
+              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+                <div style={{ width: 34, height: 34, flexShrink: 0, background: 'rgba(16,185,129,0.1)', borderRadius: 10, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 17 }}>{infantil ? '🧒' : '🧑'}</div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: 14, fontWeight: 700, color: TEXT }}>{c.nombre}</span>
+                    <span style={{ padding: '1px 7px', borderRadius: 20, fontSize: 9, fontWeight: 800, letterSpacing: '0.05em', color: infantil ? GREEN : GOLD, background: infantil ? 'rgba(16,185,129,0.1)' : `${GOLD}14`, border: `1px solid ${infantil ? 'rgba(16,185,129,0.3)' : `${GOLD}40`}` }}>
+                      {infantil ? 'INFANTIL' : 'ADULTO'}
+                    </span>
                   </div>
-                  <div>
-                    <div style={{ fontSize: 14, fontWeight: 500, color: TEXT }}>{h.nombre}</div>
-                    {h.fechaNacimiento && (
-                      <div style={{ fontSize: 11, color: MUTED }}>
-                        {fmtBirthDisplay(h.fechaNacimiento) ?? h.fechaNacimiento}
-                      </div>
-                    )}
+                  <div style={{ fontSize: 11, color: TEXT2, marginTop: 2 }}>
+                    {c.fechaNacimiento ? `${fmtBirthDisplay(c.fechaNacimiento) ?? c.fechaNacimiento}${edad != null ? ` · ${edad} años` : ''}` : '⚠️ Falta la fecha de nacimiento'}
+                    {c.alergias ? ` · 🌾 ${c.alergias}` : ''}
+                  </div>
+                  <div style={{ fontSize: 10, color: MUTED, marginTop: 4, lineHeight: 1.4 }}>
+                    🪪 ID permanente asignado · Conservará su historial y carnet cuando active su propia cuenta
                   </div>
                 </div>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <button onClick={() => startEdit(i)} style={{ background: `${GOLD}12`, color: GOLD, border: `1.5px solid ${GOLD}30`, borderRadius: 8, padding: '6px', cursor: 'pointer', minHeight: 'auto', minWidth: 'auto', display: 'flex', alignItems: 'center' }}>
-                    <Pencil size={12} />
-                  </button>
-                  <button onClick={() => removeHijo(i)} style={{ background: 'rgba(239,68,68,0.08)', color: '#EF4444', border: '1.5px solid rgba(239,68,68,0.2)', borderRadius: 8, padding: '6px', cursor: 'pointer', minHeight: 'auto', minWidth: 'auto', display: 'flex', alignItems: 'center' }}>
-                    <Trash2 size={12} />
-                  </button>
-                </div>
+                <button onClick={() => { setEditing({ id: c.id, nombre: c.nombre ?? '', fechaNacimiento: c.fechaNacimiento ?? '', alergias: c.alergias ?? '' }); setForm(null); setError(''); setInfo('') }}
+                  aria-label={`Editar a ${c.nombre}`}
+                  style={{ background: BG, border: `1.5px solid ${BORDER}`, borderRadius: 8, padding: 6, cursor: 'pointer', minHeight: 'auto', minWidth: 'auto', display: 'flex', color: TEXT2 }}>
+                  <Pencil size={13} />
+                </button>
               </div>
             )}
           </div>
         )
       })}
 
-      {adding && (
-        <div style={{ marginTop: hijos.length > 0 ? 12 : 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <input autoFocus value={newNombre} onChange={e => setNewNombre(e.target.value)} onKeyDown={e => e.key === 'Enter' && addHijo()} placeholder="Nombre del hijo/a" style={{ padding: '10px 14px', background: BG, border: `1.5px solid ${BORDER}`, borderRadius: 12, fontSize: 14, color: TEXT, outline: 'none', fontFamily: 'inherit' }} onFocus={e => e.target.style.borderColor = GOLD} onBlur={e => e.target.style.borderColor = BORDER} />
-          <input type="date" value={newFecha} onChange={e => setNewFecha(e.target.value)} placeholder="Fecha de nacimiento" style={{ padding: '10px 14px', background: BG, border: `1.5px solid ${BORDER}`, borderRadius: 12, fontSize: 14, color: TEXT, outline: 'none', fontFamily: 'inherit' }} onFocus={e => e.target.style.borderColor = GOLD} onBlur={e => e.target.style.borderColor = BORDER} />
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button onClick={addHijo} disabled={saving || !newNombre.trim()} style={{ flex: 1, background: GOLD, color: '#fff', border: 'none', borderRadius: 12, padding: '10px 16px', fontSize: 13, fontWeight: 700, cursor: saving ? 'not-allowed' : 'pointer', minHeight: 'auto', opacity: !newNombre.trim() ? 0.5 : 1 }}>
-              {saving ? '…' : 'Añadir'}
-            </button>
-            <button onClick={() => { setAdding(false); setNewNombre(''); setNewFecha('') }} style={{ background: BORDER, color: MUTED, border: 'none', borderRadius: 12, padding: '10px 12px', cursor: 'pointer', minHeight: 'auto', display: 'flex', alignItems: 'center' }}>
-              <X size={14} />
-            </button>
+      {/* Hijos del formato antiguo que aún no tienen perfil con ID (se convierten solos; mientras, no desaparecen) */}
+      {pendientesLegacy.map(h => (
+        <div key={h.key} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 0', borderTop: `1px solid ${BORDER}` }}>
+          <div style={{ width: 34, height: 34, flexShrink: 0, background: BG, borderRadius: 10, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 17 }}>🧒</div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: 14, fontWeight: 700, color: TEXT }}>{h.nombre}</div>
+            <div style={{ fontSize: 11, color: MUTED }}>{h.fechaNacimiento ? (fmtBirthDisplay(h.fechaNacimiento) ?? h.fechaNacimiento) : 'Sin fecha de nacimiento'} · asignando ID permanente…</div>
           </div>
+        </div>
+      ))}
+
+      {/* Hijos que ya dio de alta un familiar vinculado (p. ej. el otro progenitor): mismo ID, sin duplicar */}
+      {deFamilia.map(c => (
+        <div key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', marginTop: 8, background: `${GOLD}0d`, border: `1.5px dashed ${GOLD}55`, borderRadius: 12 }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: 13, fontWeight: 700, color: TEXT }}>{c.nombre}</div>
+            <div style={{ fontSize: 11, color: TEXT2 }}>Dado de alta por un familiar tuyo. ¿También es tu hijo/a?</div>
+          </div>
+          <button onClick={() => link(c)} disabled={busy}
+            style={{ flexShrink: 0, background: GOLD, color: WHITE, border: 'none', borderRadius: 8, padding: '7px 11px', fontSize: 11, fontWeight: 700, cursor: busy ? 'not-allowed' : 'pointer', minHeight: 'auto' }}>
+            Vincular
+          </button>
+        </div>
+      ))}
+
+      {form && (
+        <div style={{ marginTop: hijos.length ? 12 : 0, paddingTop: hijos.length ? 12 : 0, borderTop: hijos.length ? `1px solid ${BORDER}` : 'none' }}>
+          {fields(form, setForm)}
+          {actions(add, '➕ Añadir', () => { setForm(null); setError('') }, valid(form))}
         </div>
       )}
 
-      {hijos.length === 0 && !adding && (
-        <p style={{ fontSize: 13, color: MUTED, margin: '8px 0 0' }}>
-          Añade a tus hijos para inscribirlos en eventos fácilmente.
+      {!loading && hijos.length === 0 && deFamilia.length === 0 && pendientesLegacy.length === 0 && !form && (
+        <p style={{ fontSize: 13, color: MUTED, margin: 0 }}>
+          Añade a tus hijos/as para apuntarlos a los eventos. Aunque aún no estén en el censo, tendrán su propio ID desde hoy.
         </p>
       )}
     </Card>
