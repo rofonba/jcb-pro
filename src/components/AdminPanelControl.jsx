@@ -198,16 +198,19 @@ export default function AdminPanelControl({ events, onClose }) {
 
   // Próximos = de HOY (00:00 local) en adelante, o sin fecha válida (mejor listarlos que ocultarlos).
   // Los festivos no se gestionan en puerta… salvo que tengan inscripciones.
+  const [search, setSearch] = useState('')
+  const q = norm(search.trim())
+  const matches = ev => !q || norm(ev.titulo).includes(q)
   const upcoming = useMemo(() => events
-    .filter(ev => (ev.tipo !== 'festivo' || insByEvent.has(ev.id)) && !(toDate(ev.fecha)?.getTime() < startOfToday))
-    .sort((a, b) => (toDate(a.fecha)?.getTime() ?? Infinity) - (toDate(b.fecha)?.getTime() ?? Infinity)), [events, startOfToday, insByEvent])
+    .filter(ev => matches(ev) && (ev.tipo !== 'festivo' || insByEvent.has(ev.id)) && !(toDate(ev.fecha)?.getTime() < startOfToday))
+    .sort((a, b) => (toDate(a.fecha)?.getTime() ?? Infinity) - (toDate(b.fecha)?.getTime() ?? Infinity)), [events, startOfToday, insByEvent, q]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Pasados con inscripciones (los más recientes primero): un evento de prueba de hace días, un
-  // acto que se alarga pasada la medianoche… siguen siendo gestionables.
+  // Pasados (del más reciente al más antiguo): siguen siendo gestionables y consultables.
   const pastWithIns = useMemo(() => events
-    .filter(ev => toDate(ev.fecha)?.getTime() < startOfToday && insByEvent.has(ev.id))
-    .sort((a, b) => toDate(b.fecha) - toDate(a.fecha)), [events, startOfToday, insByEvent])
-  const [showPast, setShowPast] = useState(false)
+    .filter(ev => matches(ev) && (ev.tipo !== 'festivo' || insByEvent.has(ev.id)) && toDate(ev.fecha)?.getTime() < startOfToday)
+    .sort((a, b) => toDate(b.fecha) - toDate(a.fecha)), [events, startOfToday, insByEvent, q]) // eslint-disable-line react-hooks/exhaustive-deps
+  const [showPastState, setShowPast] = useState(false)
+  const showPast = showPastState || (!!q && pastWithIns.length > 0)   // al buscar, se despliegan solos si hay coincidencias
 
   const selected = eventId ? events.find(e => e.id === eventId) : null
 
@@ -255,6 +258,19 @@ export default function AdminPanelControl({ events, onClose }) {
         <div style={{ padding: '18px 20px 40px' }}>
           {error && <div style={{ padding: '10px 14px', marginBottom: 14, background: 'rgba(206,17,38,0.08)', border: '1px solid rgba(206,17,38,0.25)', borderRadius: 12, color: '#B91C1C', fontSize: 13 }}>{error}</div>}
 
+          {/* Buscador instantáneo por nombre (sin distinguir mayúsculas ni tildes) */}
+          <div style={{ position: 'relative', marginBottom: 14 }}>
+            <Search size={16} style={{ position: 'absolute', left: 14, top: '50%', transform: 'translateY(-50%)', color: MUTED }} />
+            <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar evento por nombre..."
+              style={{ width: '100%', boxSizing: 'border-box', padding: '12px 44px 12px 40px', background: WHITE, border: `1.5px solid ${BORDER}`, borderRadius: 14, fontSize: 15, color: TEXT, outline: 'none', fontFamily: 'inherit' }} />
+            {search && (
+              <button onClick={() => setSearch('')} aria-label="Limpiar búsqueda"
+                style={{ position: 'absolute', right: 8, top: '50%', transform: 'translateY(-50%)', width: 30, height: 30, minHeight: 'auto', minWidth: 'auto', background: BORDER, border: 'none', borderRadius: 9, color: TEXT2, fontSize: 14, fontWeight: 800, cursor: 'pointer' }}>
+                ✕
+              </button>
+            )}
+          </div>
+
           {/* Acceso directo: escanear en el evento de HOY (si hay exactamente uno) */}
           {!loading && (() => {
             const today = upcoming.filter(ev => { const d = toDate(ev.fecha); return d && d.getTime() < startOfToday + 86400000 })
@@ -270,10 +286,11 @@ export default function AdminPanelControl({ events, onClose }) {
           ) : upcoming.length === 0 ? (
             <div style={{ textAlign: 'center', padding: '40px 16px', background: WHITE, border: `1.5px solid ${BORDER}`, borderRadius: 20 }}>
               <div style={{ fontSize: 34, marginBottom: 8 }}>📅</div>
-              <p style={{ margin: 0, fontSize: 14, color: TEXT2 }}>No hay eventos próximos</p>
+              <p style={{ margin: 0, fontSize: 14, color: TEXT2 }}>{q ? (pastWithIns.length ? 'Ningún evento próximo coincide' : `Ningún evento coincide con «${search.trim()}»`) : 'No hay eventos próximos'}</p>
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <p style={{ margin: 0, fontSize: 11, fontWeight: 800, color: TEXT2, letterSpacing: '0.08em', textTransform: 'uppercase' }}>Próximos eventos ({upcoming.length})</p>
               {upcoming.map(ev => {
                 const people = peopleOf(insByEvent.get(ev.id) ?? [], ev)
                 const inCount = people.filter(p => p.entered).length
@@ -307,7 +324,7 @@ export default function AdminPanelControl({ events, onClose }) {
             <div style={{ marginTop: 18 }}>
               <button onClick={() => setShowPast(v => !v)}
                 style={{ width: '100%', padding: '10px 14px', background: 'transparent', border: `1.5px dashed ${BORDER}`, borderRadius: 14, color: TEXT2, fontSize: 12, fontWeight: 700, cursor: 'pointer', minHeight: 'auto' }}>
-                {showPast ? '▾' : '▸'} Eventos pasados con inscripciones · {pastWithIns.length}
+                {showPast ? '▾' : '▸'} Eventos pasados ({pastWithIns.length})
               </button>
               {showPast && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>

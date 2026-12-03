@@ -76,9 +76,14 @@ export default async function handler(req, res) {
     return res.status(500).json({ error: 'Error calculando el precio: ' + err.message })
   }
   const totalNetoCent = sumNeto(lineas)
-  if (totalNetoCent <= 0) return res.status(400).json({ error: 'El importe debe ser mayor que cero' })
-  const { totalConComisionCent, gastosGestionCent } = tarifaInversa(totalNetoCent)
-  if (totalConComisionCent < 50) return res.status(400).json({ error: 'Importe demasiado bajo para procesar el pago' })
+  // Total 0 €: sólo es posible si TODAS las plazas son infantiles y el evento tiene precio infantil 0.
+  // No hay nada que cobrar: las inscripciones se confirman aquí mismo (sin Stripe ni webhook).
+  const gratuito = totalNetoCent === 0
+  if (totalNetoCent < 0 || (gratuito && lineas.some(l => l.categoria !== 'nino'))) {
+    return res.status(400).json({ error: 'El importe debe ser mayor que cero' })
+  }
+  const { totalConComisionCent, gastosGestionCent } = gratuito ? { totalConComisionCent: 0, gastosGestionCent: 0 } : tarifaInversa(totalNetoCent)
+  if (!gratuito && totalConComisionCent < 50) return res.status(400).json({ error: 'Importe demasiado bajo para procesar el pago' })
 
   // ── 4. Transacción: duplicados + aforo + inscripciones pendientes + pedido ──
   const pedidoRef = db.collection('pedidos').doc()
@@ -140,9 +145,15 @@ export default async function handler(req, res) {
       }
       // Mis reservas pendientes anteriores que no forman parte del nuevo grupo: se liberan
       for (const id of ownPendingIds) if (!ids.includes(id)) tx.delete(insCol.doc(id))
-      lineas.forEach((l, i) => tx.set(insCol.doc(ids[i]), buildInscripcion({ eventId, eventoTitulo: ev.titulo ?? '', pedidoId, pagadorUid: uid, pagadorNombre, linea: l, cobraOnline: true })))
+      const confirmadaGratis = gratuito ? {
+        pagado: true, estadoPago: 'pagado', metodoPago: 'gratuito_infantil', importe: 0, pagadoAt: FieldValue.serverTimestamp(),
+        totalNeto: 0, totalConComision: 0, gastosGestion: 0,
+        pedidoResumen: { pagadorNombre, asistentes: lineas.map(l => ({ nombre: l.asistenteNombre, tipo: l.tipo, categoria: l.categoria, precioNetoCent: 0 })), totalNetoCent: 0, totalConComisionCent: 0 },
+      } : {}
+      lineas.forEach((l, i) => tx.set(insCol.doc(ids[i]), { ...buildInscripcion({ eventId, eventoTitulo: ev.titulo ?? '', pedidoId, pagadorUid: uid, pagadorNombre, linea: l, cobraOnline: true }), ...confirmadaGratis }))
       tx.set(pedidoRef, {
-        eventId, eventoTitulo: ev.titulo ?? '', pagadorUid: uid, pagadorNombre, estado: 'pendiente', stripePaymentId: null,
+        eventId, eventoTitulo: ev.titulo ?? '', pagadorUid: uid, pagadorNombre, estado: gratuito ? 'pagado' : 'pendiente', stripePaymentId: null,
+        ...(gratuito && { metodoPago: 'gratuito_infantil', pagadoAt: FieldValue.serverTimestamp() }),
         lineas: lineas.map((l, i) => ({ inscripcionId: ids[i], ...l })),
         adultCount, childCount, totalNetoCent, totalConComisionCent, gastosGestionCent,
         createdAt: FieldValue.serverTimestamp(),
@@ -151,6 +162,15 @@ export default async function handler(req, res) {
   } catch (err) {
     if (err instanceof ConflictError) return res.status(409).json({ error: err.message, ...err.detail })
     return res.status(500).json({ error: 'Error reservando las plazas: ' + err.message })
+  }
+
+  // Sin importe: ya están confirmadas, no se crea PaymentIntent
+  if (gratuito) {
+    return res.status(200).json({
+      gratuito: true, pedidoId, inscripcionIds: ids,
+      lineas: lineas.map((l, i) => ({ inscripcionId: ids[i], tipo: l.tipo, asistenteNombre: l.asistenteNombre, categoria: l.categoria, precioNetoCent: 0 })),
+      totalNeto: 0, totalConComision: 0, gastosGestion: 0,
+    })
   }
 
   // ── 5. PaymentIntent (una sola comisión fija para todo el grupo) ──────────

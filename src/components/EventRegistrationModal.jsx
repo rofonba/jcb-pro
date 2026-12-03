@@ -182,6 +182,8 @@ function Content({ event, onClose, onSuccess }) {
         })
         const data = await res.json()
         if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`)
+        // Total 0 € (sólo infantiles gratuitos): el servidor ya las ha confirmado, no hay pago
+        if (data.gratuito) { setCheckout(data); setStep('done'); onSuccess?.(); return }
         const modeErr = checkStripeMode(data.livemode)
         if (modeErr) throw new Error(modeErr)
         setCheckout(data); setStep('pay')
@@ -264,6 +266,7 @@ function Content({ event, onClose, onSuccess }) {
             <button onClick={confirm} disabled={cart.length === 0 || busy}
               style={{ width: '100%', minHeight: 52, marginTop: '0.75rem', background: cart.length === 0 || busy ? 'rgba(212,175,55,0.35)' : `linear-gradient(135deg, ${GOLD}, #8a6f1a)`, border: 'none', borderRadius: 14, color: 'white', fontSize: '1rem', fontWeight: 800, cursor: cart.length === 0 || busy ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
               {busy ? <Loader2 size={18} style={{ animation: 'falla-spin 0.8s linear infinite' }} />
+                : cobraOnline && estimateNeto === 0 ? `Confirmar inscripción · gratis`
                 : cobraOnline ? `Continuar al pago · ${fmtEur(estimateNeto)}`
                 : paid ? `Inscribir ${cart.length} · ${fmtEur(estimateNeto)} en el casal`
                 : `Inscribir ${cart.length === 1 ? '1 persona' : `${cart.length} personas`}`}
@@ -294,9 +297,15 @@ function Content({ event, onClose, onSuccess }) {
               <Check size={28} color={GREEN} strokeWidth={2.5} />
             </div>
             <p style={{ margin: 0, fontWeight: 800, fontSize: '1.05rem', color: GREEN }}>
-              {cobraOnline ? 'Pago confirmado 🎉' : `¡${cart.length > 1 ? `${cart.length} personas inscritas` : 'Inscripción confirmada'}! 🎉`}
+              {cobraOnline && !checkout?.gratuito ? 'Pago confirmado 🎉' : `¡${cart.length > 1 ? `${cart.length} personas inscritas` : 'Inscripción confirmada'}! 🎉`}
             </p>
-            {cobraOnline && checkout && (
+            {checkout?.gratuito && (
+              <p style={{ margin: 0, fontSize: '0.82rem', color: 'rgba(255,255,255,0.6)', textAlign: 'center' }}>
+                <strong style={{ color: 'white' }}>{event.titulo}</strong> · 0,00 € · plazas infantiles gratuitas<br />
+                <span style={{ fontSize: '0.72rem', color: 'rgba(255,255,255,0.4)' }}>Ya están en «Check-in».</span>
+              </p>
+            )}
+            {cobraOnline && checkout && !checkout.gratuito && (
               <p style={{ margin: 0, fontSize: '0.82rem', color: 'rgba(255,255,255,0.6)', textAlign: 'center' }}>
                 <strong style={{ color: 'white' }}>{event.titulo}</strong> · {fmtEur(checkout.totalConComision)} · {cart.length} {cart.length === 1 ? 'plaza' : 'plazas'}<br />
                 <span style={{ fontSize: '0.72rem', color: 'rgba(255,255,255,0.4)' }}>Ref. {checkout.paymentIntentId} · Las entradas ya están en «Check-in».</span>
