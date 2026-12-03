@@ -1251,9 +1251,13 @@ function AdminPanel() {
   const [loading, setLoading]        = useState(true)
   const [selectedEvent, setSelected] = useState(null)
   const [inscCountMap, setInscCountMap] = useState({})
+  const [search,   setSearch]   = useState('')
+  const [showPast, setShowPast] = useState(false)
+  const [startOfToday] = useState(() => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime() })
 
   useEffect(() => {
-    getDocs(query(collection(db, 'eventos'), orderBy('fecha', 'asc')))
+    // Sin orderBy en la consulta: así no se pierden los eventos que no tengan fecha (se ordena aquí)
+    getDocs(collection(db, 'eventos'))
       .then(snap => setEvents(snap.docs.map(d => ({ id: d.id, ...d.data() }))))
       .catch(() => {})
       .finally(() => setLoading(false))
@@ -1271,6 +1275,49 @@ function AdminPanel() {
     })
     return unsub
   }, [])
+
+  // Próximos (hoy 00:00 en adelante, o sin fecha) ↑ cronológico · Pasados ↓ del más reciente al más antiguo
+  const { proximos, pasados } = useMemo(() => {
+    const ms = ev => { const d = ev.fecha?.toDate ? ev.fecha.toDate() : ev.fecha ? new Date(ev.fecha) : null; return d && !isNaN(d) ? d.getTime() : null }
+    const k = normalizeSearch(search)
+    const list = events.map(ev => ({ ...ev, _ms: ms(ev) })).filter(ev => !k || normalizeSearch(ev.titulo ?? '').includes(k))
+    return {
+      proximos: list.filter(ev => ev._ms == null || ev._ms >= startOfToday).sort((a, b) => (a._ms ?? Infinity) - (b._ms ?? Infinity)),
+      pasados:  list.filter(ev => ev._ms != null && ev._ms < startOfToday).sort((a, b) => b._ms - a._ms),
+    }
+  }, [events, search, startOfToday])
+  const buscando = search.trim().length > 0
+  const pastOpen = showPast || (buscando && pasados.length > 0)   // con texto, los pasados con resultados se despliegan solos
+  const fmtFecha = ms => ms == null ? 'Sin fecha' : new Date(ms).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
+
+  const renderEvento = (ev, past = false) => (
+    <button
+      key={ev.id}
+      onClick={() => setSelected(ev)}
+      style={{
+        width: '100%', textAlign: 'left',
+        background: BG, border: `1.5px solid ${BORDER}`,
+        borderRadius: 14, padding: '12px 14px',
+        cursor: 'pointer', minHeight: 'auto',
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem',
+        transition: 'border-color 0.15s', opacity: past ? 0.85 : 1,
+      }}
+      onMouseEnter={e => e.currentTarget.style.borderColor = `${GOLD}60`}
+      onMouseLeave={e => e.currentTarget.style.borderColor = BORDER}
+    >
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontSize: 13, fontWeight: 600, color: TEXT, marginBottom: 2, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{ev.titulo}</div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+          <Users size={11} color={GOLD} />
+          <span style={{ fontSize: 11, color: GOLD, fontWeight: 600 }}>{inscCountMap[ev.id] ?? 0} inscritos</span>
+          <span style={{ fontSize: 11, color: MUTED, textTransform: 'capitalize' }}>· {fmtFecha(ev._ms)}</span>
+          <span style={{ fontSize: 11, color: MUTED }}>· Ver lista y CSV</span>
+        </div>
+      </div>
+      <ChevronRight size={15} color={MUTED} />
+    </button>
+  )
+  const sectionTitle = { margin: '0 0 8px', fontSize: 11, fontWeight: 800, color: TEXT2, letterSpacing: '0.08em', textTransform: 'uppercase' }
 
   return (
     <Card>
@@ -1291,34 +1338,47 @@ function AdminPanel() {
           No hay eventos creados
         </p>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {events.map(ev => (
-            <button
-              key={ev.id}
-              onClick={() => setSelected(ev)}
-              style={{
-                width: '100%', textAlign: 'left',
-                background: BG, border: `1.5px solid ${BORDER}`,
-                borderRadius: 14, padding: '12px 14px',
-                cursor: 'pointer', minHeight: 'auto',
-                display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem',
-                transition: 'border-color 0.15s',
-              }}
-              onMouseEnter={e => e.currentTarget.style.borderColor = `${GOLD}60`}
-              onMouseLeave={e => e.currentTarget.style.borderColor = BORDER}
-            >
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 13, fontWeight: 600, color: TEXT, marginBottom: 2 }}>{ev.titulo}</div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                  <Users size={11} color={GOLD} />
-                  <span style={{ fontSize: 11, color: GOLD, fontWeight: 600 }}>{inscCountMap[ev.id] ?? 0} inscritos</span>
-                  <span style={{ fontSize: 11, color: MUTED }}>· Ver lista y CSV</span>
-                </div>
-              </div>
-              <ChevronRight size={15} color={MUTED} />
-            </button>
-          ))}
-        </div>
+        <>
+          {/* Buscador instantáneo (sin distinguir mayúsculas ni tildes) */}
+          <div style={{ position: 'relative', marginBottom: 14 }}>
+            <Search size={14} color={MUTED} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
+            <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar evento por nombre..."
+              style={{ width: '100%', boxSizing: 'border-box', padding: '10px 38px 10px 34px', background: BG, border: `1.5px solid ${BORDER}`, borderRadius: 12, fontSize: 14, color: TEXT, outline: 'none', fontFamily: 'inherit' }}
+              onFocus={e => e.target.style.borderColor = GOLD} onBlur={e => e.target.style.borderColor = BORDER} />
+            {buscando && (
+              <button onClick={() => setSearch('')} aria-label="Limpiar búsqueda"
+                style={{ position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)', width: 28, height: 28, minHeight: 'auto', minWidth: 'auto', background: BORDER, border: 'none', borderRadius: 8, color: TEXT2, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <X size={14} />
+              </button>
+            )}
+          </div>
+
+          {buscando && proximos.length === 0 && pasados.length === 0 && (
+            <p style={{ color: MUTED, fontSize: 13, textAlign: 'center', padding: '0.75rem 0', margin: 0 }}>Ningún evento coincide con «{search.trim()}»</p>
+          )}
+
+          {/* Sección 1 · Próximos (abierta por defecto) */}
+          {(!buscando || proximos.length > 0) && (
+            <div style={{ marginBottom: 14 }}>
+              <p style={sectionTitle}>Próximos eventos ({proximos.length})</p>
+              {proximos.length === 0
+                ? <p style={{ color: MUTED, fontSize: 12, margin: 0 }}>No hay eventos próximos.</p>
+                : <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>{proximos.map(ev => renderEvento(ev))}</div>}
+            </div>
+          )}
+
+          {/* Sección 2 · Pasados (plegada por defecto; se abre sola si la búsqueda encuentra algo) */}
+          {pasados.length > 0 && (
+            <div>
+              <button onClick={() => setShowPast(v => !v)} aria-expanded={pastOpen}
+                style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '9px 12px', background: 'transparent', border: `1.5px dashed ${BORDER}`, borderRadius: 12, cursor: 'pointer', minHeight: 'auto', marginBottom: pastOpen ? 8 : 0 }}>
+                <span style={{ ...sectionTitle, margin: 0 }}>Eventos pasados ({pasados.length})</span>
+                <span style={{ fontSize: 12, color: MUTED }}>{pastOpen ? '▾' : '▸'}</span>
+              </button>
+              {pastOpen && <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>{pasados.map(ev => renderEvento(ev, true))}</div>}
+            </div>
+          )}
+        </>
       )}
 
       {selectedEvent && (
