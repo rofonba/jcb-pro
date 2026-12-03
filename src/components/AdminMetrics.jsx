@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { collection, getDocs, query, orderBy, limit } from 'firebase/firestore'
 import { db } from '../firebase'
+import { nombreAsistente, uidAsistente } from '../utils/inscripciones'
 import { ChevronLeft, RefreshCw, Loader2, TrendingUp, BarChart2, Users, Cake, HeartHandshake, Bell } from 'lucide-react'
 
 const GOLD   = '#D4AF37'
@@ -84,8 +85,10 @@ async function fetchMetrics() {
     if (ins.esManual || ins.uid === 'manual') continue
     const created = tsToDate(ins.createdAt)
     if (!created || created.getTime() < yearStartMs) continue
-    countByUid[ins.uid] = (countByUid[ins.uid] || 0) + 1
-    if (!nameByUid[ins.uid]) nameByUid[ins.uid] = ins.nombre || '—'
+    const pUid = uidAsistente(ins)
+    if (!pUid) continue   // plazas sin cuenta (hijos, invitados, sin app) no puntúan
+    countByUid[pUid] = (countByUid[pUid] || 0) + 1
+    if (!nameByUid[pUid]) nameByUid[pUid] = nombreAsistente(ins)
   }
   const topFalleros = Object.entries(countByUid)
     .map(([uid, count]) => ({ uid, nombre: nameByUid[uid], count }))

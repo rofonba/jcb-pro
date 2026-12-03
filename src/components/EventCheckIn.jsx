@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from 'react'
 import { collection, query, where, onSnapshot } from 'firebase/firestore'
 import { db } from '../firebase'
 import { useAuth } from '../contexts/AuthContext'
+import { nombreAsistente } from '../utils/inscripciones'
 import { getPersons, getCheckInState, markCheckIn, undoCheckIn } from '../utils/checkIn'
 import { ArrowLeft, ScanLine, Loader2, Search, DoorOpen } from 'lucide-react'
 
@@ -37,7 +38,7 @@ export function exportAttendeesCsv(event, inscriptions) {
     ...inscriptions.map(i => {
       const { adultos, ninos } = getCounts(i)
       return [
-        i.nombre ?? '',
+        nombreAsistente(i),
         adultos,
         ninos,
         i.pagado && i.totalConComision != null ? Number(i.totalConComision).toFixed(2) : '',
@@ -167,7 +168,7 @@ export default function EventCheckIn({ event, onClose }) {
             const hora = at?.toDate ? at.toDate().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }) : null
             const sub = person.isPayer
               ? `Titular${ins.totalConComision != null ? ` · pagó ${Number(ins.totalConComision).toFixed(2)} €` : ''}`
-              : `Entrada pagada por ${ins.nombre}`
+              : `Apuntado por ${ins.pagadorNombre ?? ins.nombre}`
             return (
               <div key={key} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.75rem 0.9rem', background: entered ? 'rgba(16,185,129,0.07)' : 'rgba(255,255,255,0.04)', border: `1px solid ${entered ? 'rgba(16,185,129,0.3)' : 'rgba(255,255,255,0.08)'}`, borderRadius: 12 }}>
                 <div style={{ flex: 1, minWidth: 0 }}>

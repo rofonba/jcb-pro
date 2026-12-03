@@ -86,7 +86,7 @@ function EventDetail({ event, inscriptions, autoScan = false }) {
       ? 'Inscripción manual (directiva)'
       : person.isPayer
         ? `Titular${ins.pagado && ins.totalConComision != null ? ` · pagó ${Number(ins.totalConComision).toFixed(2)} €` : ''}`
-        : external ? `Invitado de ${ins.nombre}` : `Incluido por ${ins.nombre}`
+        : external ? `Invitado · apuntado por ${ins.pagadorNombre ?? ins.nombre}` : `Apuntado por ${ins.pagadorNombre ?? ins.nombre}`
     return (
       <div key={key} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 12px 12px 14px', background: isIn ? '#F3F4F6' : WHITE, border: `1.5px solid ${isIn ? `${GREEN}55` : BORDER}`, borderLeft: `6px solid ${accent}`, borderRadius: 14 }}>
         <div style={{ flex: 1, minWidth: 0 }}>

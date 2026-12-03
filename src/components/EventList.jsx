@@ -1095,6 +1095,8 @@ function RegistrationModalContent({ event, isRegistered, inscribedByOther = null
         const isFamilyMember = familiaUids.includes(data.uid)
         if (data.nombre) names.add(normalizeName(data.nombre))
         if (data.uid && data.uid !== 'manual') uids.add(data.uid)
+        if (data.asistenteUid) uids.add(data.asistenteUid)                       // plaza del modelo de grupo
+        if (data.asistenteNombre) names.add(normalizeName(data.asistenteNombre))
         ;(data.acompañantesAdultos ?? []).forEach(a => {
           if (a.nombre) { names.add(normalizeName(a.nombre)); if (isFamilyMember) fimByUid.set(normalizeName(a.nombre), data.uid) }
           if (a.uid)    uids.add(a.uid)

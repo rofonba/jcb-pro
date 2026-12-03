@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { collection, query, where, orderBy, onSnapshot, addDoc, deleteDoc, doc, serverTimestamp } from 'firebase/firestore'
 import { db } from '../firebase'
 import { useAuth } from '../contexts/AuthContext'
-import { isPendingPayment } from '../utils/inscripciones'
+import { apuntadoPor, isPendingPayment, nombreAsistente } from '../utils/inscripciones'
 import { ArrowLeft, Download, BarChart2, UserPlus, Check, Loader2, Users, ScanLine, FileSpreadsheet, Trash2, AlertTriangle } from 'lucide-react'
 import EventCheckIn, { exportAttendeesCsv } from './EventCheckIn'
 
@@ -86,7 +86,7 @@ export default function AdminEventControl({ event, onClose }) {
     const rows = [
       ['Nombre', 'Tipo', 'Nº Fallero', 'Acompañantes', 'Total Personas', 'Alergias', 'Nota', 'Origen'],
       ...inscriptions.map(i => [
-        i.nombre,
+        nombreAsistente(i),
         i.esHijo ? 'INFANTIL' : 'ADULTO',
         i.numFallero ?? '—',
         i.acompañantes ?? 0,
@@ -243,7 +243,8 @@ export default function AdminEventControl({ event, onClose }) {
                     <div style={{ flex: 1, minWidth: 0 }}>
                       {/* Name + badges row */}
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap', marginBottom: (acomp > 0 || ins.alergias || ins.nota || ins.telefono) ? 4 : 0 }}>
-                        <span style={{ fontSize: '0.9rem', fontWeight: '700', color: 'white' }}>{ins.nombre}</span>
+                        <span style={{ fontSize: '0.9rem', fontWeight: '700', color: 'white' }}>{nombreAsistente(ins)}</span>
+                        {apuntadoPor(ins) && <span style={{ fontSize: '0.68rem', color: 'rgba(255,255,255,0.5)' }}>· Apuntado por {apuntadoPor(ins)}</span>}
                         <TypeBadge esHijo={ins.esHijo} />
                         {ins.esManual && <ManualBadge />}
                       </div>
@@ -305,7 +306,7 @@ export default function AdminEventControl({ event, onClose }) {
                       <button
                         onClick={() => { setBajaError(''); setBajaTarget(ins) }}
                         title="Anular inscripción"
-                        aria-label={`Anular inscripción de ${ins.nombre}`}
+                        aria-label={`Anular inscripción de ${nombreAsistente(ins)}`}
                         style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 4, padding: '6px 9px', background: 'rgba(206,17,38,0.08)', border: '1px solid rgba(206,17,38,0.3)', borderRadius: 9, color: RED, fontSize: '0.68rem', fontWeight: 700, cursor: 'pointer', minHeight: 'auto', minWidth: 'auto' }}
                       >
                         <Trash2 size={12} /> Dar de baja

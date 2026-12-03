@@ -97,9 +97,24 @@ export default async function handler(req, res) {
     await db.runTransaction(async (tx) => {
       const now = Date.now()
       const esMiaPendiente = x => x.modelo === 2 && x.pagadorUid === uid && x.pagado !== true && x.estadoPago === 'pendiente'
+      // Todas las inscripciones del evento: aforo + unicidad (evento, persona) entre los DOS modelos
+      const all = await tx.get(insCol.where('eventId', '==', eventId))
+      // uid → quién le apuntó, para plazas del modelo clásico (titular o acompañante con cuenta)
+      const ocupadoV1 = new Map()
+      for (const d of all.docs) {
+        const x = d.data()
+        if (x.modelo === 2 || x.esManual || !ocupaPlaza(x, now)) continue
+        if (x.uid && x.uid !== 'manual') ocupadoV1.set(x.uid, x.nombre ?? 'él/ella mismo/a')
+        const comps = Array.isArray(x.beneficiarios) && x.beneficiarios.length ? x.beneficiarios : [...(x.acompañantesAdultos ?? []), ...(x.acompañantesNinos ?? [])]
+        for (const c of comps) if ((c.tipo ?? c.tipoRegistro) === 'censo_app' && c.uid) ocupadoV1.set(c.uid, x.nombre ?? 'otra persona')
+      }
+      const yaV1 = lineas.filter(l => l.asistenteUid && ocupadoV1.has(l.asistenteUid))
+      if (yaV1.length) {
+        console.warn('[createGroupCheckout] duplicado evitado (modelo clásico):', eventId, yaV1.map(l => l.asistenteUid).join(','))
+        throw new ConflictError(yaV1.map(l => `${l.asistenteNombre}: ya inscrito/a · apuntado por ${ocupadoV1.get(l.asistenteUid)}`).join(' · '), { conflictos: yaV1.map(l => ({ nombre: l.asistenteNombre, por: ocupadoV1.get(l.asistenteUid) })) })
+      }
       // Aforo: todo lo que ocupa plaza en el evento (v1: totalPersonas; v2: 1 por doc)
       if (ev.plazasTotal != null && ev.plazasTotal > 0) {
-        const all = await tx.get(insCol.where('eventId', '==', eventId))
         let ocupadas = 0
         for (const d of all.docs) {
           const x = d.data()
@@ -120,6 +135,7 @@ export default async function handler(req, res) {
         if (ocupaPlaza(x, now)) conflictos.push({ nombre: lineas[i].asistenteNombre, por: x.pagadorNombre ?? 'otra persona', pendiente: x.pagado !== true })
       })
       if (conflictos.length) {
+        console.warn('[createGroupCheckout] duplicado evitado (evento, persona):', eventId, conflictos.map(c => c.nombre).join(', '))
         throw new ConflictError(conflictos.map(c => `${c.nombre}: ${c.pendiente ? 'reserva en curso' : 'ya inscrito/a'} por ${c.por}`).join(' · '), { conflictos })
       }
       // Mis reservas pendientes anteriores que no forman parte del nuevo grupo: se liberan

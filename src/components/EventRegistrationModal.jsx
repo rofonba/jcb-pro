@@ -48,6 +48,12 @@ function ageFrom(fechaNacimiento) {
 const catAdult = dob => { const a = ageFrom(dob); return a != null && a < CHILD_AGE_LIMIT ? 'nino' : 'adulto' }
 const catHijo  = dob => { const a = ageFrom(dob); return a == null || a < CHILD_AGE_LIMIT ? 'nino' : 'adulto' }
 
+// Aviso de plaza ya ocupada: una persona registrada sólo puede tener 1 plaza por evento
+const takenText = (t, isMe) => t.pendiente
+  ? `Reserva en curso · por ${t.por}`
+  : isMe ? (t.self ? 'Ya estás inscrito' : `Ya estás inscrito · Apuntado por ${t.por}`)
+  : (t.self ? 'Ya inscrito · se apuntó él/ella' : `Ya inscrito · Apuntado por ${t.por}`)
+
 const newPedidoId = () => 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
 
 // ─── Inscripciones del evento en vivo → quién está ya inscrito (v2 y v1) ─────
@@ -66,12 +72,12 @@ function useTaken(eventId, uid) {
         }
         if (pendiente) { const t = x.createdAt?.toMillis?.(); if (t != null && now - t > PENDING_TTL_MS) continue }
         if (x.modelo === 2) {
-          const info = { por: (x.pagadorNombre ?? 'otra persona').split(' ')[0], pendiente }
+          const info = { por: (x.pagadorNombre ?? 'otra persona').split(' ')[0], pendiente, self: !!x.asistenteUid && x.asistenteUid === x.pagadorUid }
           if (x.asistenteKey) byKey.set(x.asistenteKey, info)
           if (x.asistenteNombre) byName.set(norm(x.asistenteNombre), info)
         } else {
-          const info = { por: (x.nombre ?? 'otra persona').split(' ')[0], pendiente }
-          if (x.uid && x.uid !== 'manual') byKey.set(x.uid, info)
+          const info = { por: (x.nombre ?? 'otra persona').split(' ')[0], pendiente, self: false }
+          if (x.uid && x.uid !== 'manual') byKey.set(x.uid, { ...info, self: true })
           if (x.nombre) byName.set(norm(x.nombre), info)
           for (const c of [...(x.acompañantesAdultos ?? []), ...(x.acompañantesNinos ?? [])]) {
             if (c?.uid) byKey.set(c.uid, info)
@@ -310,7 +316,7 @@ function Block1({ rows, taken, inCart, onToggle }) {
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div style={{ fontSize: '0.9rem', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{r.nombre}</div>
                 <div style={{ fontSize: '0.7rem', color: t ? '#fbbf24' : 'rgba(255,255,255,0.45)' }}>
-                  {t ? (t.pendiente ? `Reserva en curso por ${t.por}` : `Ya inscrito por ${t.por}`) : `${r.sub} · ${r.categoria === 'nino' ? 'Infantil' : 'Adulto'}`}
+                  {t ? takenText(t, r.tipo === 'titular') : `${r.sub} · ${r.categoria === 'nino' ? 'Infantil' : 'Adulto'}`}
                 </div>
               </div>
             </label>
@@ -386,7 +392,7 @@ function BlockFalleros({ uid, exclude, cart, taken, onAdd, manualBlocked = false
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontSize: '0.88rem', fontWeight: 700 }}>{r.nombre}</div>
                   <div style={{ fontSize: '0.68rem', color: t ? '#fbbf24' : 'rgba(255,255,255,0.45)' }}>
-                    {t ? (t.pendiente ? `Reserva en curso por ${t.por}` : `Ya inscrito por ${t.por}`) : `${r.sub} · ${r.categoria === 'nino' ? 'Infantil' : 'Adulto'}`}
+                    {t ? takenText(t, false) : `${r.sub} · ${r.categoria === 'nino' ? 'Infantil' : 'Adulto'}`}
                   </div>
                 </div>
                 {!t && <span style={{ fontSize: '0.7rem', color: GOLD, fontWeight: 700, flexShrink: 0 }}>Añadir +</span>}

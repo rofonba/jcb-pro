@@ -4,7 +4,7 @@ import {
   getDocs, deleteDoc, documentId,
 } from 'firebase/firestore'
 import { db } from '../firebase'
-import { isPendingPayment } from '../utils/inscripciones'
+import { apuntadoPor, dedupeInscripciones, isPendingPayment, nombreAsistente, uidAsistente } from '../utils/inscripciones'
 import { useAuth } from '../contexts/AuthContext'
 import { X, Users, Phone, Edit2, Download, Trash2, ChevronDown, ChevronUp, Loader2 } from 'lucide-react'
 import { RegistrationModal, EventFormModal, CancelConfirmModal, DeleteEventModal, PaymentReceipt, PaidNotice } from './EventList'
@@ -98,7 +98,9 @@ export default function DetalleEvento({ eventId, onClose, onRegistered, onCancel
 
   useEffect(() => {
     const q = query(collection(db, 'inscripciones'), where('eventId', '==', eventId))
-    return onSnapshot(q, snap => setInscripciones(snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(i => !isPendingPayment(i))))
+    // Sin pendientes de pago y sin dobles registros de una misma persona (evento, uid)
+    return onSnapshot(q, snap => setInscripciones(dedupeInscripciones(snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(i => !isPendingPayment(i) && i.anulada !== true))
+      .sort((a, b) => nombreAsistente(a).localeCompare(nombreAsistente(b), 'es'))))
   }, [eventId])
 
   const isRegistered = useMemo(
@@ -124,7 +126,7 @@ export default function DetalleEvento({ eventId, onClose, onRegistered, onCancel
 
   const loadPhones = async () => {
     setLoadingPhones(true)
-    const uids = [...new Set(inscripciones.filter(i => i.uid && i.uid !== 'manual').map(i => i.uid))]
+    const uids = [...new Set(inscripciones.map(uidAsistente).filter(Boolean))]
     if (!uids.length) { setLoadingPhones(false); return }
     const phoneMap = {}
     try {
@@ -152,9 +154,10 @@ export default function DetalleEvento({ eventId, onClose, onRegistered, onCancel
       `Total personas: ${totalAsistentes}`,
       '',
       ...inscripciones.map((ins, idx) => {
-        const phone = phones[ins.uid] ? ` · Tel: ${phones[ins.uid]}` : ''
+        const phone = phones[uidAsistente(ins)] ? ` · Tel: ${phones[uidAsistente(ins)]}` : ''
         const n = ins.totalPersonas ?? 1
-        return `${idx + 1}. ${ins.nombre ?? '—'}${phone} (${n} persona${n !== 1 ? 's' : ''})`
+        const por = apuntadoPor(ins)
+        return `${idx + 1}. ${nombreAsistente(ins)}${phone} (${n} persona${n !== 1 ? 's' : ''})${por ? ` · apuntado por ${por}` : ''}`
       }),
     ]
     const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' })
@@ -409,16 +412,19 @@ export default function DetalleEvento({ eventId, onClose, onRegistered, onCancel
                           </div>
                           <div style={{ flex: 1, minWidth: 0 }}>
                             <p style={{ margin: 0, fontSize: 13, fontWeight: 600, color: TEXT, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>
-                              {ins.nombre ?? '—'}
+                              {nombreAsistente(ins)}
                             </p>
+                            {apuntadoPor(ins) && (
+                              <p style={{ margin: '1px 0 0', fontSize: 11, color: TEXT2 }}>Apuntado por {apuntadoPor(ins)}</p>
+                            )}
                             {(ins.acompañantes ?? 0) > 0 && (
                               <p style={{ margin: '1px 0 0', fontSize: 11, color: TEXT2 }}>
                                 +{ins.acompañantes} acompañante{ins.acompañantes > 1 ? 's' : ''} · {ins.totalPersonas} personas
                               </p>
                             )}
-                            {showPhones && phones[ins.uid] && (
+                            {showPhones && phones[uidAsistente(ins)] && (
                               <p style={{ margin: '1px 0 0', fontSize: 11, color: GOLD, fontWeight: 600 }}>
-                                📞 {phones[ins.uid]}
+                                📞 {phones[uidAsistente(ins)]}
                               </p>
                             )}
                           </div>

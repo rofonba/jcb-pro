@@ -20,3 +20,36 @@ export function isStalePending(ins, now = Date.now()) {
   const t = ins.createdAt?.toMillis?.()
   return t != null && now - t > PENDING_TTL_MS
 }
+
+// ─── Persona de una inscripción (¡no confundir con quien paga!) ────────────────────────────
+// En el modelo de grupo cada doc es UNA persona (`asistenteNombre`) y `nombre` guarda al PAGADOR
+// (compatibilidad con "pagada por…"). Toda lista de inscritos debe usar estos helpers.
+export const nombreAsistente = ins =>
+  ins?.modelo === 2 ? (ins.asistenteNombre || ins.nombre || '—') : (ins?.nombre ?? '—')
+
+export const uidAsistente = ins =>
+  ins?.modelo === 2 ? (ins.asistenteUid ?? null) : (ins?.uid && ins.uid !== 'manual' ? ins.uid : null)
+
+// "Apuntado por X" cuando la plaza la puso otra persona (familiar o amigo); null si se apuntó ella misma.
+export function apuntadoPor(ins) {
+  if (ins?.modelo !== 2) return null
+  if (ins.asistenteUid && ins.asistenteUid === ins.pagadorUid) return null
+  return ins.pagadorNombre ?? ins.nombre ?? null
+}
+
+// Una persona registrada = 1 plaza por evento. Deduplica VISUALMENTE por (eventId, uid) —por si
+// existiera algún doble registro— conservando: check-in hecho → pagada → la más antigua.
+// Los documentos sin uid (hijos, sin app, invitados, manuales) nunca se fusionan.
+export function dedupeInscripciones(list) {
+  const rank = i => (i.checkIn === true ? 0 : 1) * 4 + (i.pagado === true ? 0 : 1) * 2
+  const best = new Map(), out = []
+  for (const ins of list) {
+    const uid = uidAsistente(ins)
+    if (!uid || !ins.eventId) { out.push(ins); continue }
+    const k = `${ins.eventId}::${uid}`
+    const cur = best.get(k)
+    const older = (ins.createdAt?.toMillis?.() ?? 0) < (cur?.createdAt?.toMillis?.() ?? 0)
+    if (!cur || rank(ins) < rank(cur) || (rank(ins) === rank(cur) && older)) best.set(k, ins)
+  }
+  return [...out, ...best.values()]
+}

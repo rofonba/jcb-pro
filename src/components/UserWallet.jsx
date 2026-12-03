@@ -128,7 +128,7 @@ function Ticket({ ins, event, isPayer, holderName, myUid }) {
         ) : (
           <div style={{ padding: '12px 14px', background: `${BLUE}10`, border: `1.5px solid ${BLUE}45`, borderRadius: 12 }}>
             <p style={{ margin: 0, fontSize: 11, fontWeight: 700, color: BLUE, letterSpacing: '0.1em', textTransform: 'uppercase' }}>Entrada ya pagada</p>
-            <p style={{ margin: '3px 0 0', fontSize: 17, fontWeight: 800, color: TEXT }}>Pagado por: {ins.nombre}</p>
+            <p style={{ margin: '3px 0 0', fontSize: 17, fontWeight: 800, color: TEXT }}>Apuntado por: {ins.pagadorNombre ?? ins.nombre}</p>
           </div>
         )}
       </div>

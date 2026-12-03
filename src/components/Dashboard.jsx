@@ -282,7 +282,7 @@ function MisCitas({ events, inscripciones, myUid, loading = false, counts = {}, 
         r.mine = true; r.insMine = r.insMine ?? ins; r.v2 = r.v2 || isV2
         if (pend) r.pendiente = true
         if (ins.pagado === true) r.pagado = true
-        if (!soyPagador && ins.pagado === true) r.pagadoPor = ins.pagadorNombre ?? ins.nombre ?? null
+        if (!soyPagador) r.pagadoPor = ins.pagadorNombre ?? ins.nombre ?? null   // me apuntó otro fallero
       } else if (soyPagador && isV2 && !pend) {
         r.paraOtros.push(ins.asistenteNombre ?? 'invitado/a')   // plaza que pagué para otra persona
       } else if (soyPagador && !isV2) {
@@ -303,9 +303,9 @@ function MisCitas({ events, inscripciones, myUid, loading = false, counts = {}, 
 
   const estado = (r) => {
     if (r.pendiente && !r.pagado) return { txt: '⏳ Pendiente de pago', color: '#92400E', bg: '#FFFBEB', border: '#FCD34D' }
-    if (r.pagado) return { txt: r.pagadoPor ? `✓ Pagado por ${r.pagadoPor.split(' ')[0]}` : '✓ Pagado', color: GREEN, bg: 'rgba(16,185,129,0.05)', border: 'rgba(16,185,129,0.25)' }
+    if (r.pagado) return { txt: r.pagadoPor ? `✓ Pagado · apuntado por ${r.pagadoPor.split(' ')[0]}` : '✓ Pagado', color: GREEN, bg: 'rgba(16,185,129,0.05)', border: 'rgba(16,185,129,0.25)' }
     if (!r.mine) return { txt: `✓ Pagaste ${r.paraOtros.length} ${r.paraOtros.length === 1 ? 'plaza' : 'plazas'}`, color: GREEN, bg: 'rgba(16,185,129,0.05)', border: 'rgba(16,185,129,0.25)' }
-    return { txt: '✓ Inscrito', color: GREEN, bg: 'rgba(16,185,129,0.05)', border: 'rgba(16,185,129,0.25)' }
+    return { txt: r.pagadoPor ? `✓ Inscrito · apuntado por ${r.pagadoPor.split(' ')[0]}` : '✓ Inscrito', color: GREEN, bg: 'rgba(16,185,129,0.05)', border: 'rgba(16,185,129,0.25)' }
   }
 
   const renderRow = (r, dim = false) => {
