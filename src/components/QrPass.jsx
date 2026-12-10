@@ -6,6 +6,8 @@ import { useEffect, useState } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import { X, Loader2 } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
+import { Capacitor } from '@capacitor/core'
+import { Browser } from '@capacitor/browser'
 
 const GOLD  = '#B8860B'   // dorado oscuro: legible sobre blanco puro
 const TEXT  = '#000000'
@@ -24,27 +26,57 @@ const qrValueFor = uid => `JCB-USER:${uid}`
 // y aquí se muestra un aviso amable (sin errores técnicos).
 function AppleWalletButton() {
   const { user } = useAuth()
-  const [state, setState] = useState({ busy: false, msg: '', ok: false })
-  const add = async () => {
-    if (!user || state.busy) return
-    setState({ busy: true, msg: '', ok: false })
-    try {
-      const idToken = await user.getIdToken()
-      const res = await fetch('/api/wallet-pass', { headers: { Authorization: `Bearer ${idToken}` } })
-      if (res.status === 503) {
+  // Al abrir el pase se comprueba si Wallet está activo y se deja el token listo, para que el toque
+  // del botón sea SÍNCRONO: Safari sólo abre la hoja nativa de Wallet si la navegación nace del gesto.
+  const [ready, setReady] = useState({ status: 'checking', token: null, msg: '' })   // checking | ok | off | error
+  const [sent, setSent]   = useState(false)
+  useEffect(() => {
+    if (!user) return
+    let alive = true
+    ;(async () => {
+      try {
+        const token = await user.getIdToken()
+        const res = await fetch('/api/wallet-pass?check=1', { headers: { Authorization: `Bearer ${token}` } })
         const j = await res.json().catch(() => ({}))
-        setState({ busy: false, ok: false, msg: j.message || 'El pase oficial para Apple Wallet se activará próximamente.' }); return
-      }
-      if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(j.error || `HTTP ${res.status}`) }
-      const blob = await res.blob()
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a'); a.href = url; a.download = 'carnet-jcb.pkpass'; document.body.appendChild(a); a.click(); a.remove()
-      setTimeout(() => URL.revokeObjectURL(url), 60000)
-      setState({ busy: false, ok: true, msg: 'Pase generado. Si no se abre solo, ábrelo desde Descargas para añadirlo a Wallet.' })
-    } catch (err) {
-      setState({ busy: false, ok: false, msg: 'No se pudo generar el pase ahora mismo. Inténtalo más tarde.' })
-      console.warn('[wallet-pass]', err?.message)
+        if (!alive) return
+        if (res.ok) setReady({ status: 'ok', token, msg: '' })
+        else if (res.status === 503) setReady({ status: 'off', token: null, msg: j.message || 'El pase oficial para Apple Wallet se activará próximamente.' })
+        else setReady({ status: 'error', token: null, msg: 'No se pudo preparar el pase ahora mismo. Inténtalo más tarde.' })
+      } catch { if (alive) setReady({ status: 'error', token: null, msg: 'No se pudo preparar el pase ahora mismo. Inténtalo más tarde.' }) }
+    })()
+    return () => { alive = false }
+  }, [user])
+
+  // Envío por formulario (POST nativo): la respuesta application/vnd.apple.pkpass la recibe Safari
+  // directamente y muestra "Añadir a Wallet". En la PWA instalada se abre en la vista de Safari.
+  const [opening, setOpening] = useState(false)
+  const add = async () => {
+    if (ready.status !== 'ok') return
+    // App nativa (Capacitor): el WebView no sabe presentar la hoja de Wallet. Se pide un ticket de un
+    // solo uso y se abre esa URL en Safari, que sí muestra "Añadir a Wallet".
+    if (Capacitor.isNativePlatform()) {
+      setOpening(true)
+      try {
+        const res = await fetch('/api/wallet-pass?ticket=1', { method: 'POST', headers: { Authorization: `Bearer ${await user.getIdToken()}` } })
+        const j = await res.json().catch(() => ({}))
+        if (!res.ok || !j.ticket) throw new Error(j.error || 'ticket')
+        await Browser.open({ url: `${window.location.origin}/api/wallet-pass?t=${encodeURIComponent(j.ticket)}` })
+        setSent(true)
+      } catch { setReady(r => ({ ...r, status: 'error', msg: 'No se pudo abrir el pase ahora mismo. Inténtalo de nuevo.' })) }
+      finally { setOpening(false) }
+      return
     }
+    const standalone = window.navigator.standalone === true || window.matchMedia?.('(display-mode: standalone)').matches
+    const form = document.createElement('form')
+    form.method = 'POST'; form.action = '/api/wallet-pass'; form.target = standalone ? '_blank' : '_self'; form.style.display = 'none'
+    const input = document.createElement('input'); input.type = 'hidden'; input.name = 'idToken'; input.value = ready.token
+    form.appendChild(input); document.body.appendChild(form); form.submit(); form.remove()
+    setSent(true)
+  }
+  const state = {
+    busy: ready.status === 'checking' || opening,
+    ok: sent,
+    msg: sent ? 'Pase enviado. Si no aparece la hoja de Wallet, ábrelo desde Descargas.' : ready.msg,
   }
   return (
     <div style={{ width: '100%', marginTop: 20, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
