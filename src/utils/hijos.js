@@ -17,6 +17,7 @@ import {
 import { getAuth } from 'firebase/auth'
 import { db } from '../firebase'
 import { syncDirectorio } from './directorio'
+import { apiUrl } from './api'
 
 export const CHILD_MAX_AGE = 14   // ≤ 14 años cumplidos = infantil (misma regla que la tarifa del servidor)
 
@@ -169,7 +170,7 @@ export async function compartirConFamilia(child, familiaUids) {
 export async function activarCuentaProgenie(childId, email) {
   const user = getAuth().currentUser
   if (!user) throw new Error('No autenticado')
-  const res = await fetch('/api/activarCuentaProgenie', {
+  const res = await fetch(apiUrl('/api/activarCuentaProgenie'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await user.getIdToken()}` },
     body: JSON.stringify({ childId, email }),

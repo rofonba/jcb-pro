@@ -8,6 +8,7 @@ import { X, Loader2 } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
 import { Capacitor } from '@capacitor/core'
 import { Browser } from '@capacitor/browser'
+import { apiUrl, API_ORIGIN } from '../utils/api'
 
 const GOLD  = '#B8860B'   // dorado oscuro: legible sobre blanco puro
 const TEXT  = '#000000'
@@ -36,7 +37,7 @@ function AppleWalletButton() {
     ;(async () => {
       try {
         const token = await user.getIdToken()
-        const res = await fetch('/api/wallet-pass?check=1', { headers: { Authorization: `Bearer ${token}` } })
+        const res = await fetch(apiUrl('/api/wallet-pass?check=1'), { headers: { Authorization: `Bearer ${token}` } })
         const j = await res.json().catch(() => ({}))
         if (!alive) return
         if (res.ok) setReady({ status: 'ok', token, msg: '' })
@@ -57,10 +58,10 @@ function AppleWalletButton() {
     if (Capacitor.isNativePlatform()) {
       setOpening(true)
       try {
-        const res = await fetch('/api/wallet-pass?ticket=1', { method: 'POST', headers: { Authorization: `Bearer ${await user.getIdToken()}` } })
+        const res = await fetch(apiUrl('/api/wallet-pass?ticket=1'), { method: 'POST', headers: { Authorization: `Bearer ${await user.getIdToken()}` } })
         const j = await res.json().catch(() => ({}))
         if (!res.ok || !j.ticket) throw new Error(j.error || 'ticket')
-        await Browser.open({ url: `${window.location.origin}/api/wallet-pass?t=${encodeURIComponent(j.ticket)}` })
+        await Browser.open({ url: `${API_ORIGIN}/api/wallet-pass?t=${encodeURIComponent(j.ticket)}` })
         setSent(true)
       } catch { setReady(r => ({ ...r, status: 'error', msg: 'No se pudo abrir el pase ahora mismo. Inténtalo de nuevo.' })) }
       finally { setOpening(false) }
@@ -68,7 +69,7 @@ function AppleWalletButton() {
     }
     const standalone = window.navigator.standalone === true || window.matchMedia?.('(display-mode: standalone)').matches
     const form = document.createElement('form')
-    form.method = 'POST'; form.action = '/api/wallet-pass'; form.target = standalone ? '_blank' : '_self'; form.style.display = 'none'
+    form.method = 'POST'; form.action = apiUrl('/api/wallet-pass'); form.target = standalone ? '_blank' : '_self'; form.style.display = 'none'
     const input = document.createElement('input'); input.type = 'hidden'; input.name = 'idToken'; input.value = ready.token
     form.appendChild(input); document.body.appendChild(form); form.submit(); form.remove()
     setSent(true)

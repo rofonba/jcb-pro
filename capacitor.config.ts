@@ -1,25 +1,14 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
-// App nativa de iOS (Capacitor): un WebView que carga la web de PRODUCCIÓN.
-// Así cada deploy de Vercel llega a la app sin pasar por revisión de App Store; a cambio, la app
-// necesita conexión y el binario sólo contiene la "cáscara" nativa (plugins, iconos, permisos).
-const PROD_HOST = 'jcb-pro.vercel.app';
-
+// App nativa de iOS (Capacitor): el build de Vite (dist/) va EMPAQUETADO dentro del binario y se
+// sirve en local (capacitor://localhost). No se carga ninguna web remota (lo que pide la guía 4.2
+// de App Store). Las funciones /api se llaman en producción (src/utils/api.js).
+// Cada cambio de la web exige `npm run build && npx cap sync ios` y una nueva versión en App Store.
+// Los enlaces a otros dominios los abre iOS fuera (Safari); el pase de Wallet se abre con Browser.
 const config: CapacitorConfig = {
   appId: 'es.fallajcb.app',
   appName: 'Falla JCB',
-  webDir: 'dist',   // copia local del build: sólo se usa si se quita `server.url`
-
-  server: {
-    url: `https://${PROD_HOST}`,
-    cleartext: false,
-    // Navegación INTERNA: sólo nuestro dominio se queda dentro del WebView. Cualquier otro enlace de
-    // primer nivel (webs externas, mailto:, tel:…) lo abre iOS fuera, en Safari o en su app.
-    // Stripe no necesita entrada aquí: el pago va embebido (Stripe Elements, en iframes), no navega.
-    // El pase de Apple Wallet (.pkpass) se abre a propósito FUERA del WebView (ver QrPass.jsx):
-    // WKWebView no sabe presentar la hoja de Wallet; Safari sí.
-    allowNavigation: [PROD_HOST],
-  },
+  webDir: 'dist',
 
   ios: {
     contentInset: 'never',            // la web ya gestiona las safe areas (env(safe-area-inset-*))

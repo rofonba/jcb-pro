@@ -14,6 +14,7 @@ import { initializeApp, cert, getApps, getApp } from 'firebase-admin/app'
 import { getAuth }                              from 'firebase-admin/auth'
 import { getFirestore, FieldValue }             from 'firebase-admin/firestore'
 import { getMessaging }                         from 'firebase-admin/messaging'
+import { sendApns } from './_lib/apns.js'
 
 const BATCH = 500
 
@@ -127,13 +128,37 @@ export default async function handler(req, res) {
     }
     const tokens = [...docsByToken.keys()]
 
-    if (!tokens.length) {
+    // Dispositivos de la app nativa de iOS (token APNs guardado por useNativePush)
+    const apnsSnap = await db.collection('falleros').where('apnsToken', '!=', null).get()
+    const docsByApns = new Map()
+    for (const d of apnsSnap.docs) {
+      const t = d.data().apnsToken
+      if (typeof t !== 'string' || !t) continue
+      if (!docsByApns.has(t)) docsByApns.set(t, [])
+      docsByApns.get(t).push(d.id)
+    }
+
+    if (!tokens.length && !docsByApns.size) {
       await logRef.set({ ...base, tokens: 0, sent: 0, failed: 0, staleRemoved: 0, errors: {} })
       return res.json({ sent: 0, failed: 0, tokens: 0, staleRemoved: 0, warning: 'Ningún usuario tiene notificaciones activadas.' })
     }
 
     const tag = `jcb_${Date.now()}`
-    const r = await sendToTokens(getMessaging(app), tokens, buildMessage(base.title, base.body, tag))
+    const r = tokens.length
+      ? await sendToTokens(getMessaging(app), tokens, buildMessage(base.title, base.body, tag))
+      : { sent: 0, failed: 0, stale: new Set(), errors: {} }
+
+    // iOS nativo por APNs. Nunca tumba el envío web: cualquier fallo queda sólo en el resumen.
+    let apns = { sent: 0, failed: 0, stale: new Set(), errors: {}, skipped: false }
+    try { apns = await sendApns([...docsByApns.keys()], { title: base.title, body: base.body }) }
+    catch (err) { console.error('[sendPush] APNs:', err.message); apns.errors = { fatal: 1 }; apns.failed = docsByApns.size }
+    if (apns.stale.size) {
+      const b = db.batch()
+      for (const t of apns.stale) for (const uid of docsByApns.get(t) ?? []) {
+        b.update(db.collection('falleros').doc(uid), { apnsToken: FieldValue.delete(), apnsPlatform: FieldValue.delete(), apnsTokenUpdatedAt: FieldValue.delete() })
+      }
+      await b.commit().catch(err => console.error('[sendPush] limpieza APNs:', err.message))
+    }
 
     // Limpieza de tokens caducados en TODOS los docs que los contengan
     let staleRemoved = 0
@@ -148,7 +173,11 @@ export default async function handler(req, res) {
       await batch.commit().catch(err => console.error('[sendPush] limpieza tokens:', err.message))
     }
 
-    const summary = { tokens: tokens.length, sent: r.sent, failed: r.failed, staleRemoved, errors: r.errors }
+    const summary = {
+      tokens: tokens.length + docsByApns.size, sent: r.sent + apns.sent, failed: r.failed + apns.failed,
+      staleRemoved: staleRemoved + apns.stale.size, errors: r.errors,
+      apns: { tokens: docsByApns.size, sent: apns.sent, failed: apns.failed, errors: apns.errors, ...(apns.skipped && { sinConfigurar: true }) },
+    }
     await logRef.set({ ...base, ...summary }).catch(err => console.error('[sendPush] push_logs:', err.message))
     return res.json(summary)
   } catch (err) {

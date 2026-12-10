@@ -22,6 +22,7 @@ import {
 } from '@stripe/react-stripe-js'
 import { useFamilia } from '../hooks/useFamilia'
 import { checkStripeMode } from '../utils/stripeMode'
+import { apiUrl } from '../utils/api'
 import EventRegistrationModal from './EventRegistrationModal'
 
 // Singleton Stripe — se carga una sola vez fuera de cualquier render.
@@ -690,7 +691,7 @@ function EventPaymentSection({ event, user, fallero, adultCount, childCount, com
     ;(async () => {
       try {
         const idToken = await user.getIdToken()
-        const res = await fetch('/api/createPaymentIntent', {
+        const res = await fetch(apiUrl('/api/createPaymentIntent'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
           // Sin adultCount/childCount: el servidor deduce adulto/niño por edad

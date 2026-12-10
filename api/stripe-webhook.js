@@ -20,6 +20,7 @@ import { getMessaging }                         from 'firebase-admin/messaging'
 import { computeBreakdown, netCents, companionsFromInscription } from './_lib/pricing.js'
 import { sumNeto, tarifaInversa } from './_lib/pedidos.js'
 import { buildMessage, sendToTokens } from './sendPush.js'
+import { sendApns } from './_lib/apns.js'
 
 // Necesario para poder verificar la firma: Vercel no debe parsear el body.
 export const config = { api: { bodyParser: false } }
@@ -67,6 +68,10 @@ async function notifyPaid(db, uids, eventoTitulo, pi) {
     const body  = `Tu plaza en "${eventoTitulo || 'el evento'}" está confirmada. Ya la tienes en Check-in.`
     let r = { sent: 0, failed: 0, stale: new Set(), errors: {} }
     if (tokens.length) r = await sendToTokens(getMessaging(adminApp()), tokens, buildMessage(title, body, `pago_${pi.id}`))
+    // …y a sus iPhone con la app nativa (APNs); si no está configurado se omite
+    const apnsTokens = snaps.map(s => s.exists ? s.data().apnsToken : null).filter(Boolean)
+    const a = await sendApns(apnsTokens, { title, body }).catch(() => ({ sent: 0, failed: apnsTokens.length }))
+    r = { ...r, sent: r.sent + a.sent, failed: r.failed + a.failed }
     await db.collection('push_logs').add({
       tipo: 'pago', title, body, adminUid: 'sistema', adminNombre: 'Webhook de Stripe', adminEmail: null,
       stripePaymentId: pi.id, destinatarios: ids.length, tokens: tokens.length,

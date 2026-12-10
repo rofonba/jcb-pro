@@ -24,6 +24,7 @@ import { useFamilia } from '../hooks/useFamilia'
 import { useMisHijos, esInfantil } from '../utils/hijos'
 import { PENDING_TTL_MS } from '../utils/inscripciones'
 import { checkStripeMode } from '../utils/stripeMode'
+import { apiUrl } from '../utils/api'
 
 const stripePromise = loadStripe(import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY)
 
@@ -176,7 +177,7 @@ function Content({ event, onClose, onSuccess }) {
       if (cobraOnline) {
         if (taken.mine.length) await deleteMyPending()   // reserva anterior abandonada: se reemplaza
         const idToken = await user.getIdToken()
-        const res  = await fetch('/api/createGroupCheckout', {
+        const res  = await fetch(apiUrl('/api/createGroupCheckout'), {
           method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
           body: JSON.stringify({ eventId: event.id, asistentes }),
         })

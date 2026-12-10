@@ -1,4 +1,5 @@
 import { getAuth } from 'firebase/auth'
+import { apiUrl } from '../utils/api'
 
 export async function enviarNotificacionFCM(titulo, cuerpo) {
   const user = getAuth().currentUser
@@ -6,7 +7,7 @@ export async function enviarNotificacionFCM(titulo, cuerpo) {
 
   const idToken = await user.getIdToken()
 
-  const res = await fetch('/api/sendPush', {
+  const res = await fetch(apiUrl('/api/sendPush'), {
     method: 'POST',
     headers: {
       'Content-Type':  'application/json',

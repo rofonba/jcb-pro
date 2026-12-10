@@ -1,6 +1,7 @@
 import { initializeApp } from 'firebase/app'
 import { getFirestore } from 'firebase/firestore'
-import { getAuth, setPersistence, browserLocalPersistence } from 'firebase/auth'
+import { getAuth, initializeAuth, setPersistence, browserLocalPersistence, indexedDBLocalPersistence } from 'firebase/auth'
+import { Capacitor } from '@capacitor/core'
 import { getStorage } from 'firebase/storage'
 import { getMessaging } from 'firebase/messaging'
 
@@ -24,13 +25,19 @@ if (missing.length) {
 
 export const app     = initializeApp(firebaseConfig)
 export const db      = getFirestore(app)
-export const auth    = getAuth(app)
+// App nativa (Capacitor, origen capacitor://localhost): getAuth() carga un iframe de autenticación
+// por redirección que ahí no resuelve y deja la sesión colgada. Como sólo usamos email/contraseña,
+// se inicializa sin ese resolver y con persistencia local explícita.
+const isNative = Capacitor.isNativePlatform()
+export const auth    = isNative
+  ? initializeAuth(app, { persistence: [indexedDBLocalPersistence, browserLocalPersistence] })
+  : getAuth(app)
 export const storage = getStorage(app)
 
 // Force localStorage persistence so the auth session survives iPhone PWA restarts.
 // Firebase defaults to IndexedDB which iOS evicts aggressively for home-screen apps,
 // causing the login loop. localStorage is stable across PWA sessions on iOS Safari.
-export const authReady = setPersistence(auth, browserLocalPersistence)
+export const authReady = (isNative ? Promise.resolve() : setPersistence(auth, browserLocalPersistence))
   .catch(e => console.warn('[auth] setPersistence failed (non-fatal):', e))
 
 let _messaging = null
