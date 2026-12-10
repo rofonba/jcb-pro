@@ -22,6 +22,7 @@ import { RegistrationModal, SuccessToast, CancelConfirmModal, PaidNotice } from 
 import { Bell, Flame, Shield, Clock, ChevronLeft, ChevronRight, X, Loader2, Trash2, Pencil } from 'lucide-react'
 import logoFalla from '../assets/logo-falla.png'
 import { usePushNotifications } from '../hooks/usePushNotifications'
+import { useNativePush } from '../hooks/useNativePush'
 import { useAnuncios } from '../hooks/useAnuncios'
 import { useMisInscripciones } from '../hooks/useMisInscripciones'
 
@@ -1412,6 +1413,7 @@ export default function Dashboard() {
     loading:    pushLoading,
     enableNotifications: enablePush,
   } = usePushNotifications(user?.uid)
+  useNativePush(user?.uid)   // app nativa de iOS: permiso + token APNs en Firestore
 
   const unreadCount = useMemo(
     () => announcements.filter(a => (a.createdAt?.toMillis?.() ?? 0) > lastReadTs).length,
