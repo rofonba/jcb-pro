@@ -12,6 +12,7 @@ import { usePushNotifications } from '../hooks/usePushNotifications'
 import { useFamilia } from '../hooks/useFamilia'
 import { QRCodeSVG } from 'qrcode.react'
 import QrPass from './QrPass'
+import DeleteAccount from './DeleteAccount'
 import { getCheckInState } from '../utils/checkIn'
 import { useMisHijos, useMigrarHijosAntiguos, crearHijo, actualizarHijo, vincularHijo, compartirConFamilia, edadDe, esInfantil } from '../utils/hijos'
 import { enviarNotificacionFCM } from '../services/fcmService'
@@ -1469,6 +1470,9 @@ export default function Profile() {
       >
         Cerrar sesión
       </button>
+
+      {/* Eliminar cuenta (App Store 5.1.1(v)): separado de «Cerrar sesión», con confirmación explícita */}
+      {user && <DeleteAccount email={user.email} />}
 
       {/* Legal: enlace discreto a la política de privacidad (ruta pública /privacidad) */}
       <p style={{ textAlign: 'center', margin: '14px 0 0', fontSize: 11, color: MUTED }}>

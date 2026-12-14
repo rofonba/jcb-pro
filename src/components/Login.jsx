@@ -200,6 +200,10 @@ function ResetPanel({ onBack }) {
 export default function Login() {
   const { login, register } = useAuth()
   const [mode, setMode]           = useState('login')
+  // ¿Venimos de eliminar la cuenta? (lo deja DeleteAccount.jsx; se muestra una sola vez)
+  const [accountDeleted] = useState(() => {
+    try { const v = sessionStorage.getItem('jcb_account_deleted') === '1'; sessionStorage.removeItem('jcb_account_deleted'); return v } catch { return false }
+  })
   const [nombre, setNombre]               = useState('')
   const [apellidos, setApellidos]         = useState('')
   const [telefono, setTelefono]           = useState('')
@@ -283,6 +287,14 @@ export default function Login() {
         boxShadow: '0 32px 80px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.06)',
         position: 'relative', zIndex: 1,
       }}>
+
+        {/* Aviso tras eliminar la cuenta desde el perfil */}
+        {accountDeleted && (
+          <div role="status" style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: '0.75rem 0.9rem', marginBottom: '1.25rem', background: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.4)', borderRadius: 12 }}>
+            <CheckCircle size={16} color="#34d399" style={{ flexShrink: 0, marginTop: 1 }} />
+            <span style={{ fontSize: '0.8rem', lineHeight: 1.45, color: '#a7f3d0' }}>Tu cuenta ha sido eliminada correctamente. Gracias por haber formado parte de la app de la Falla.</span>
+          </div>
+        )}
 
         {/* Emblem */}
         <div style={{ textAlign: 'center', marginBottom: '1.75rem' }}>

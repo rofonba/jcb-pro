@@ -133,7 +133,8 @@ export default function Privacy() {
           En particular, <strong style={{ color: 'white' }}>tienes derecho a solicitar la eliminación completa de tu cuenta y de tus datos</strong>{' '}
           escribiendo a{' '}
           <a href={`mailto:${CONTACT_EMAIL}?subject=Solicitud%20de%20eliminaci%C3%B3n%20de%20datos%20(app%20JCB%20Falla)`} style={{ color: GOLD, textDecoration: 'none' }}>{CONTACT_EMAIL}</a>{' '}
-          desde el correo con el que te registraste, o dirigiéndote a cualquier miembro de la directiva. Atenderemos la solicitud en un plazo
+          desde el correo con el que te registraste, o dirigiéndote a cualquier miembro de la directiva. También puedes hacerlo tú
+          mismo en cualquier momento desde la app: <strong style={{ color: 'white' }}>Mi perfil → Eliminar cuenta</strong>. Los justificantes de pagos ya realizados se conservan sin tu nombre durante el plazo contable. Atenderemos la solicitud en un plazo
           máximo de un mes. Si consideras que no hemos tratado tus datos correctamente, puedes reclamar ante la Agencia Española de Protección
           de Datos (<a href="https://www.aepd.es" target="_blank" rel="noreferrer" style={{ color: GOLD, textDecoration: 'none' }}>www.aepd.es</a>).
         </P>
